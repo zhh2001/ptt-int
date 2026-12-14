@@ -16,7 +16,7 @@ make test
 
 Building requires `p4c-bm2-ss` on `PATH`. Validation used p4c-bm2-ss 1.2.5.10, BMv2 simple_switch 1.15.0, and Python 3.12.3 on Ubuntu 24.04.
 
-`make build` validates [config/default.yaml](config/default.yaml), generates `build/generated_params.p4`, and compiles the sole production entry point, [p4src/ptt_int.p4](p4src/ptt_int.p4), into `build/ptt_int.json`. Generated files are ignored by Git. Compiler and configuration errors fail the build.
+`make build` validates [config/default.yaml](config/default.yaml), generates `build/generated_params.p4`, and compiles the production entry point [p4src/ptt_int.p4](p4src/ptt_int.p4) into BMv2 JSON (`build/ptt_int.json`) and P4Info (`build/ptt_int.p4info.txtpb`). Generated files are ignored by Git. Compiler and configuration errors fail the build.
 
 Full verification also requires `simple_switch`, `simple_switch_CLI`, `nnpy`, and BMv2's generated Python modules (`bm_runtime`, `sswitch_runtime`, and their Thrift dependency) in the test interpreter's import path:
 
@@ -34,6 +34,29 @@ PYTHONPATH=/path/to/bmv2/site-packages make check
 `make check` runs unit tests and actual BMv2 packet tests. Missing tools, missing dependencies, dropped expected packets, or mismatched observations fail the tests. The BMv2 tests use private packet-in sockets, temporary directories, and dynamically chosen Thrift ports; they need no root privileges or host interface changes. Packets still traverse BMv2's real forwarding and egress queues. Processes and sockets are removed on completion.
 
 A separate [test adapter](tests/p4/deterministic.p4) supplies precise queue and 48-bit timestamp inputs to the same production telemetry control. Tests compare every output packet and all eight per-port registers with an integer model. The production entry point always reads real v1model metadata.
+
+## Run the T1 two-switch smoke test
+
+[T1](experiments/t1.py) runs the production pipeline on two BMv2 `simple_switch_grpc` processes. P4Net 1.13.1 creates the host namespaces and links in external-controller mode. The [Go controller's p4ctl CLI](https://github.com/zhh2001/p4runtime-go-controller/tree/v2.0.1/cmd/p4ctl) installs both pipelines and the IPv4 routes in both directions. The existing Thrift helpers set switch IDs and queue parameters.
+
+```text
+t1h1 (10.0.0.1) --- 1[t1s1]2 --- 1[t1s2]2 --- t1h2 (10.0.0.2)
+                                       ^ 100 packets/s
+```
+
+Use Linux with network namespace support, Python 3.10+, Go 1.26+ or automatic Go toolchain selection, `p4c-bm2-ss`, `simple_switch_grpc`, `simple_switch_CLI`, `ip`, `ping`, `ethtool`, and `tcpdump`. Run the following from the repository root as a regular user.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-t1.txt
+make t1
+```
+
+The first run installs `p4ctl` v2.0.1 under `build/bin/`. Only the network test runs through `sudo`. To use another environment, pass its absolute interpreter path as `T1_PYTHON` to Make. The test uses gRPC ports 50051 and 50052 and Thrift ports 9090 and 9091.
+
+With the default configuration, T1 checks bidirectional forwarding, verifies a two-hop UDP probe and a plain UDP probe at the receiver, then sends a train of 128 datagrams. Only port 2 of `t1s2` is rate-limited. The test requires all 130 UDP packets in the receiver capture and a BURST record at or above the queue event threshold on that port. The service rate and packet train exercise the pipeline under load.
+
+Each run prints its own `build/t1-*/` directory containing `receiver.pcap`, `telemetry.csv`, and the two switch logs. P4Net tears down the topology on exit. The CSV contains sampled records only. `make clean` also removes these test outputs.
 
 ## Configure a switch
 
