@@ -74,6 +74,25 @@ Each switch logs one observation for every forwarded, unfragmented IPv4/UDP pack
 
 Use the full per-port sequence to locate threshold crossings, even when `normal_epoch` is 0. The exporter preserves log order within each switch. Switch clocks are independent. In lossless, single-path T1 runs, the port sequence matches the receiver's `packet_num` because both count the same UDP stream. The low 32 bits of `egress_ts_us` match `hop_ts_low_us` on inserted records. When comparing policies, enable the same observation mode for each run because per-packet logging adds work to BMv2.
 
+### Measure queue reconstruction before a crossing
+
+Run the [analysis](analysis/reconstruction.py) on the directory printed by `make t1-observe`. For example, to evaluate two window lengths in a single pass, replace `RUN_ID` with the run's suffix.
+
+```sh
+.venv/bin/python -m analysis.reconstruction build/t1-RUN_ID --window-ms 20 40 --same-us include
+```
+
+The analysis uses `queue_trace.csv` to identify events. With the default configuration, the first eligible dequeue with a depth of at least 96 packets starts an event on that switch and egress port. The next event can start only after a dequeue below 64 packets. A crossing counts even if the switch skipped the packet or the receiver has no report for it. Pass `--config` to use the thresholds and capacity from a different run configuration.
+
+Each window includes its left endpoint and ends before the crossing packet. With `--same-us include`, earlier packets in the crossing microsecond count in dequeue order. With `--same-us exclude`, the window ends before that microsecond.
+
+The reconstruction uses queue depths from `telemetry.csv`. The T1 reader matches a hop to a dequeue by switch ID, egress port, and packet number and checks the low 32 bits of the local timestamp. Each dequeue uses the most recent report from that port up to and including that packet. An earlier report can supply the initial estimate for a window.
+
+The command writes two files in the run directory.
+
+- `reconstruction_events.csv` has one row per crossing and window length. `mae_packets` is the mean absolute error over dequeues with an estimate. Dividing by the configured queue capacity gives `nmae`. A window with no estimates has a blank error. A window with no dequeues also has blank coverage.
+- `reconstruction_summary.csv` has one row per window length, including runs with zero crossings. Run averages weight each event with a defined error equally. The file reports both the total and scored event counts. Coverage is the fraction of dequeues with an estimate, pooled across event windows of that length.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
