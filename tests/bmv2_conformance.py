@@ -12,6 +12,7 @@ from scapy.all import Ether, IP, UDP, Raw
 from scapy.utils import checksum
 from collector.ptt_headers import PTTShim, PTTHop, decode_ptt
 from control.generate_p4_params import ROOT, generate
+from experiments.queue_trace import read_queue_log
 from bmv2_runtime import Switch
 from model import Port, CLOCK_MASK
 
@@ -29,10 +30,10 @@ def packet(q=0, now=1, payload=b"application payload"*4, hops=None, **ip_fields)
     return Ether(**MACS) / IP(**fields) / UDP(sport=12345, dport=dport) / Raw(payload)
 
 
-def compile_adapter(output, config):
+def compile_adapter(output, config, *flags):
     generate(config, Path(output) / "generated_params.p4")
     dest = Path(output) / "deterministic.json"
-    subprocess.run(["p4c-bm2-ss", "--std", "p4-16", "-I", str(output), "-I", str(ROOT/"p4src"),
+    subprocess.run(["p4c-bm2-ss", "--std", "p4-16", *flags, "-I", str(output), "-I", str(ROOT/"p4src"),
                     "-o", str(dest), str(ROOT/"tests/p4/deterministic.p4")],
                    check=True, capture_output=True, text=True)
     return dest
@@ -231,6 +232,39 @@ class ConformanceTests(unittest.TestCase):
             q = rng.choice([0,1,63,64,95,96,97,127,128,0x7FFFF,rng.randrange(129)])
             with self.subTest(packet=index, q=q, now=now):
                 self.step(q,now)
+
+    def test_trace_observes_every_eligible_dequeue_without_changing_behavior(self):
+        base = (1 << 44) - 1
+        full = [PTTHop(switch_id=i + 10) for i in range(8)]
+        # Equal clocks, a crossing between epochs, a second port, then a full stack.
+        inputs = [
+            (1, 0, base, None),
+            (1, 100, base, None),
+            (2, 0, base + 1, None),
+            (1, 40, base + 5000, None),
+            (1, 80, base + 10000, full),
+            (1, 90, base + 10001, full[:1]),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            binary = compile_adapter(d, ROOT/"config/default.yaml", "-DPTT_QUEUE_TRACE")
+            with Switch(binary, log_level="info") as traced:
+                for port, q, now, hops in inputs:
+                    pkt = packet(q, now, hops=hops)
+                    for sw in (self.sw, traced):
+                        sw.forward(port)
+                    self.assertEqual(self.sw.exchange(pkt), traced.exchange(pkt))
+                    for name in self.model.registers():
+                        self.assertEqual(self.sw.read(name, port), traced.read(name, port))
+                rows = list(read_queue_log(Path(traced.log.name)))
+
+        self.assertEqual([(r.egress_port, r.qdepth, r.egress_ts_us) for r in rows],
+                         [(port, q, now) for port, q, now, _ in inputs])
+        self.assertEqual([r.port_seq for r in rows], [1, 2, 1, 3, 4, 5])
+        self.assertEqual([r.normal_epoch for r in rows], [0, 0, 0, 1, 1, 0])
+        self.assertEqual([r.state for r in rows], [0, 0, 0, 1, 2, 2])
+        self.assertEqual([r.selected for r in rows], [1, 0, 1, 0, 1, 1])
+        self.assertEqual([r.inserted for r in rows], [1, 0, 1, 0, 0, 1])
+        self.assertEqual([r.ptt_bytes for r in rows], [20, 0, 20, 0, 104, 32])
 
     def test_alternate_configuration_is_executed(self):
         cfg = copy.deepcopy(self.cfg)

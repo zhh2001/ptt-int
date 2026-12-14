@@ -22,7 +22,7 @@ except ImportError as exc:
 
 
 class Switch:
-    def __init__(self, json_path, switch_id=1):
+    def __init__(self, json_path, switch_id=1, *, log_level="warn"):
         self.tmp = tempfile.TemporaryDirectory(prefix="ptt-test-")
         self.process = self.transport = self.packet_socket = None
         self.log = None
@@ -38,7 +38,7 @@ class Switch:
             self.process = subprocess.Popen([
                 "simple_switch", "--packet-in", addr, "--thrift-port", str(self.port),
                 "--notifications-addr", "ipc://" + str(path / "notifications.ipc"),
-                "--log-level", "warn", str(Path(json_path).resolve()),
+                "--log-console", "--log-level", log_level, str(Path(json_path).resolve()),
             ], stdout=self.log, stderr=self.log)
             deadline = time.monotonic() + 10
             while True:

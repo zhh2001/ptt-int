@@ -17,10 +17,10 @@ from collector.parse_pcap import parse_pcap_to_csv
 from collector.ptt_headers import decode_ptt
 from control.configure_queues import configure_queues
 from control.configure_switch import configure_switch_id
+from experiments.queue_trace import write_queue_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-P4INFO = BUILD / "ptt_int.p4info.txtpb"
 APP_PORT = 9000
 QUEUE_PPS = 100
 
@@ -37,7 +37,8 @@ def topology():
     return topo
 
 
-def configure_path(net, capacity, queue_pps):
+def configure_path(net, capacity, queue_pps, pipeline=BUILD):
+    p4info = pipeline / "ptt_int.p4info.txtpb"
     source, sink = net.host("t1h1"), net.host("t1h2")
     for host, peer in ((source, sink), (sink, source)):
         host.exec(
@@ -60,7 +61,7 @@ def configure_path(net, capacity, queue_pps):
         sw = net.switch(name).bmv2
         ctl = [BUILD / "bin/p4ctl", "--addr", sw.grpc_address, "--device-id", str(sw.device_id)]
         subprocess.run(
-            [*ctl, "pipeline", "set", "--p4info", P4INFO, "--config", BUILD / "ptt_int.json"],
+            [*ctl, "pipeline", "set", "--p4info", p4info, "--config", pipeline / "ptt_int.json"],
             check=True,
             timeout=20,
         )
@@ -71,7 +72,7 @@ def configure_path(net, capacity, queue_pps):
                     "table",
                     "insert",
                     "--p4info",
-                    P4INFO,
+                    p4info,
                     "--table",
                     "PttIngress.ipv4_lpm",
                     "--match",
@@ -158,16 +159,25 @@ def send_probes(net, path, int_port, count):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--observe", action="store_true", help="trace each eligible dequeue")
     parser.add_argument("output", type=Path)
-    out = parser.parse_args().output.resolve()
+    args = parser.parse_args()
+    out = args.output.resolve()
     print(f"T1 output: {out}", flush=True)
     config = yaml.safe_load((ROOT / "config/default.yaml").read_text())
     queue, packet = config["queue"], config["packet"]
     capacity = queue["capacity_packets"]
     pcap, samples = out / "receiver.pcap", out / "telemetry.csv"
+    pipeline = BUILD / "observe" if args.observe else BUILD
     with Network(topology(), external_controller=True, log_dir=out) as net:
-        configure_path(net, capacity, QUEUE_PPS)
+        configure_path(net, capacity, QUEUE_PPS, pipeline)
+        logs = [sw.log_file for sw in net.switches.values()]
         send_probes(net, pcap, packet["int_port"], capacity)
+    if args.observe:
+        counts = write_queue_trace(logs, out / "queue_trace.csv")
+        if counts != {(1, 2): capacity + 2, (2, 2): capacity + 2}:
+            raise RuntimeError(f"incomplete T1 queue trace: {counts}")
+        print(f"Queue trace: {sum(counts.values())} eligible dequeues")
     total, selected = parse_pcap_to_csv(pcap, samples, packet["int_port"], packet["max_hops"])
     with samples.open() as stream:
         rows = list(csv.DictReader(stream))

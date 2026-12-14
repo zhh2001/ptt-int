@@ -58,6 +58,22 @@ With the default configuration, T1 checks bidirectional forwarding, verifies a t
 
 Each run prints its own `build/t1-*/` directory containing `receiver.pcap`, `telemetry.csv`, and the two switch logs. P4Net tears down the topology on exit. The CSV contains sampled records only. `make clean` also removes these test outputs.
 
+### Record the queue at every eligible dequeue
+
+Run `make t1-observe` with the same prerequisites to add `queue_trace.csv` to a new T1 run. This target builds a separate pipeline under `build/observe/` with `PTT_QUEUE_TRACE` enabled. The regular `make build` and `make t1` targets leave per-packet logging disabled.
+
+Each switch logs one observation for every forwarded, unfragmented IPv4/UDP packet processed by the telemetry control. This includes packets between predictor updates, packets skipped by the sampler, and packets that cannot fit another record. The [exporter](experiments/queue_trace.py) reads the BMv2 logs independently of the receiver capture. With the default T1 workload, each switch contributes 130 rows on port 2.
+
+| Columns | Meaning |
+|---|---|
+| `switch_id`, `egress_port`, `port_seq` | Port-local dequeue order. The 32-bit counter starts at 1 on a fresh port and wraps modulo 2³². |
+| `egress_ts_us`, `qdepth` | Full 48-bit switch-local egress time in microseconds and BMv2 dequeue depth in packets. |
+| `normal_epoch`, `trend_q8`, `state` | The flag is 1 only when the predictor processed a normal update. The other fields give the resulting Q8 growth estimate and committed sampling state. |
+| `selected`, `inserted` | Local selection after the freshness check and successful local insertion, respectively. A full hop stack can yield 1 and 0. |
+| `ipv4_bytes`, `ptt_bytes` | Outgoing IPv4 length including PTT, and the PTT bytes on this transmission, including records from earlier switches. |
+
+Use the full per-port sequence to locate threshold crossings, even when `normal_epoch` is 0. The exporter preserves log order within each switch. Switch clocks are independent. In lossless, single-path T1 runs, the port sequence matches the receiver's `packet_num` because both count the same UDP stream. The low 32 bits of `egress_ts_us` match `hop_ts_low_us` on inserted records. When comparing policies, enable the same observation mode for each run because per-packet logging adds work to BMv2.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

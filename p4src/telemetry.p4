@@ -33,6 +33,11 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
             bool emit;
             bit<3> reason;
             bit<16> extra;
+#ifdef PTT_QUEUE_TRACE
+            bit<1> normal_epoch = 0;
+            bit<1> inserted = 0;
+            bit<8> ptt_bytes = 0;
+#endif
             switch_id_reg.read(switch_id, 0);
 
             // Serialize the per-port read/modify/write transaction.
@@ -69,6 +74,9 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                         prev_q = q32;
                     } else {
                         bit<32> delta = 0;
+#ifdef PTT_QUEUE_TRACE
+                        normal_epoch = 1;
+#endif
                         if (q32 > prev_q) { delta = q32 - prev_q; }
                         trend = trend - (trend >> EWMA_ALPHA_SHIFT)
                                       + (delta << EWMA_DELTA_SHIFT);
@@ -154,6 +162,9 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                             hdr.udp.checksum = 0;
                             // Actual insertion only.
                             last_report = now;
+#ifdef PTT_QUEUE_TRACE
+                            inserted = 1;
+#endif
                         }
                     }
                 }
@@ -166,6 +177,15 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 last_report_reg.write(port, last_report);
                 initialized_reg.write(port, initialized);
             }
+#ifdef PTT_QUEUE_TRACE
+            // One observation per eligible dequeue, including packets between epochs.
+            if (hdr.ptt_shim.isValid()) {
+                ptt_bytes = hdr.ptt_shim.hop_count * 12 + 8;
+            }
+            log_msg("PTT_QUEUE {},{},{},{},{},{},{},{},{},{},{},{}",
+                    {switch_id, eport, sample_count, now, q, normal_epoch,
+                     trend, state, (bit<1>)emit, inserted, hdr.ipv4.totalLen, ptt_bytes});
+#endif
         }
     }
 }
