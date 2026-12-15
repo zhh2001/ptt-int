@@ -87,25 +87,31 @@ def score(errors, capacity):
     return Metrics(len(errors), len(covered), coverage, mae, nmae)
 
 
-def measure_events(dequeues, queue, windows_ms, *, include_same_us):
-    """Score only earlier dequeues, retaining estimates from before each window."""
+def event_windows(dequeues, queue, windows_ms, *, include_same_us):
+    """Pair earlier dequeues with their causal errors for each crossing."""
     history = defaultdict(deque)
     span = max(windows_ms) * 1000
     min_age = 0 if include_same_us else 1
     for point, crossing, error in reconstruction_errors(dequeues, queue):
         previous = history[point.switch_id, point.egress_port]
         now = point.egress_ts_us
-        while previous and ((now - previous[0][0]) & CLOCK_MASK) > span:
+        while previous and ((now - previous[0][0].egress_ts_us) & CLOCK_MASK) > span:
             previous.popleft()
         if crossing:
             for ms in windows_ms:
-                errors = [
-                    value
-                    for ts, value in previous
-                    if min_age <= ((now - ts) & CLOCK_MASK) <= ms * 1000
+                yield point, ms, [
+                    (p, value)
+                    for p, value in previous
+                    if min_age <= ((now - p.egress_ts_us) & CLOCK_MASK) <= ms * 1000
                 ]
-                yield point, ms, score(errors, queue["capacity_packets"])
-        previous.append((now, error))
+        previous.append((point, error))
+
+
+def measure_events(dequeues, queue, windows_ms, *, include_same_us):
+    for point, ms, window in event_windows(
+        dequeues, queue, windows_ms, include_same_us=include_same_us
+    ):
+        yield point, ms, score([error for _, error in window], queue["capacity_packets"])
 
 
 def summarize(events):

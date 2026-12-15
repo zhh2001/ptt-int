@@ -93,6 +93,39 @@ The command writes two files in the run directory.
 - `reconstruction_events.csv` has one row per crossing and window length. `mae_packets` is the mean absolute error over dequeues with an estimate. Dividing by the configured queue capacity gives `nmae`. A window with no estimates has a blank error. A window with no dequeues also has blank coverage.
 - `reconstruction_summary.csv` has one row per window length, including runs with zero crossings. Run averages weight each event with a defined error equally. The file reports both the total and scored event counts. Coverage is the fraction of dequeues with an estimate, pooled across event windows of that length.
 
+### Compare sampling policies on paired T1 traces
+
+Run `make compare` with the T1 prerequisites. This creates a fresh `build/compare-*/` directory and runs eleven P4Net experiments with the instrumented PTT pipeline. Each seed starts with new switches. Only the default PTT configuration runs online. The comparison replays each policy over the same measured dequeue sequence on both switches. Replay holds queue depths and timestamps fixed, so it isolates sample placement from changes in forwarding time.
+
+The [workload](experiments/workload.py) sets the bottleneck to 1,000 packets/s. Each seed shuffles eight trains of 288-byte IPv4 datagrams. Two slow and two fast trains target backlogs of 107 to 112 packets at offered rates of 1,300 to 1,500 and 2,800 to 3,800 packets/s, respectively. Each has a shorter counterpart at the same rate targeting 81 to 91 packets. A 260 ms gap allows the queue to drain. The train labels describe the offered load. The measured queue determines crossings.
+
+The [replay](analysis/replay.py) checks the default policy against the received hop records and measured link bytes. It assumes lossless, ordered T1 delivery with room for two records. Each policy starts with a report on the first packet of each port and applies the configured maximum silence.
+
+| Policy label | Sampling decision |
+|---|---|
+| `ptt-N-F` | Predict with near and far horizons of N and F epochs. Search ordered powers of two from 1 through 16. |
+| `fixed-W-B` | Enter WATCH at W packets and BURST at B, using the same update epochs, sampling phase, recovery, and reset rules as PTT. Search threshold pairs in steps of four packets, with W ≤ B ≤ the event threshold. |
+| `periodic-K` | Report every Kth packet, with K from 2 through 32. |
+| `delta-D` | Check every packet. Report an absolute change of at least D packets since the last report, with D from 1 through 32. |
+| `reactive` | Report every packet at or above the event threshold and use QUIET sampling below it. |
+| `full` | Report on both switches for every packet. |
+
+The primary metric is bottleneck MAE over the 50 ms before each crossing, including earlier dequeues in the same microsecond. The cost is total PTT bytes divided by original IPv4 bytes across both switch egress links over the entire run. A packet sampled only upstream costs 20 + 20 bytes, one sampled only downstream costs 20 bytes, and one sampled at both switches costs 20 + 32 bytes. Unsampled packets contribute to the denominator.
+
+For each policy family and budget, seeds 11 through 13 select the lowest mean run MAE within the mean cost cap. Ties favor lower cost. Seeds 21 through 28 evaluate the selected settings at 50, 10, and 25 ms. Each seed has equal weight. The shorter windows reuse the primary settings. The reported test cost can differ from the tuning cap.
+
+- `tuning.csv` and `heldout.csv` contain per-seed results. Each seed directory contains the train schedule, switch logs, packet capture, and both input CSVs.
+- `comparison.csv` reports achieved cost, mean error, sample standard deviation, and slow/fast errors. A missing family under a cap means no feasible setting. Blank budgets identify the default, reactive, and full references. Differences subtract PTT from the other policy at that cap, or default PTT for the references. The 95% percentile intervals resample paired seed differences 5,000 times.
+- `events.csv` separates entry into WATCH or higher from entry into BURST and records the first sample in each interval. Negative lead indicates late entry before release. A state retained from a previous event has no new lead. `error_before_elevated_sample` sums absolute errors preceding the first sample in the matched WATCH or BURST interval.
+- `trains.csv` reports measured peaks, added bytes, BURST entries, and packets in BURST for each train.
+
+To replay an existing collection and regenerate the PDF and PNG, replace `RUN_ID` with the directory suffix. Plotting requires Matplotlib and Times New Roman. The left panel shows each distinct selected configuration once, with one standard deviation across test seeds. The right panel shows seed means and their average at the 1% tuning cap.
+
+```sh
+.venv/bin/python -m analysis.compare build/compare-RUN_ID
+python3 -m analysis.plot_comparison build/compare-RUN_ID
+```
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

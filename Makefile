@@ -1,4 +1,4 @@
-.PHONY: all build test integration check clean t1 t1-observe build-observe
+.PHONY: compare all build test integration check clean t1 t1-observe build-observe
 T1_PYTHON ?= $(CURDIR)/.venv/bin/python
 
 all: build
@@ -22,3 +22,10 @@ t1 t1-observe: build/bin/p4ctl
 		sudo "$(T1_PYTHON)" -B -m experiments.t1 "$$run" $(T1_FLAGS)
 clean:
 	rm -rf build
+
+compare: export PATH := $(dir $(T1_PYTHON)):$(PATH)
+compare: build-observe build/bin/p4ctl
+	@run=$$(mktemp -d build/compare-XXXXXXXX) && \
+		echo "T1 comparison in $$run" && \
+		sudo "$(T1_PYTHON)" -B -m experiments.workload "$$run" && \
+		"$(T1_PYTHON)" -m analysis.compare "$$run"

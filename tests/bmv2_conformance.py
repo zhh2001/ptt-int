@@ -14,7 +14,7 @@ from collector.ptt_headers import PTTShim, PTTHop, decode_ptt
 from control.generate_p4_params import ROOT, generate
 from experiments.queue_trace import read_queue_log
 from bmv2_runtime import Switch
-from model import Port, CLOCK_MASK
+from analysis.model import Port, CLOCK_MASK
 
 MACS = dict(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
 

@@ -1,4 +1,4 @@
-"""Executable oracle using integer division, not P4 shifts."""
+"""Integer port model shared by BMv2 conformance tests and trace replay."""
 from dataclasses import dataclass, asdict
 
 CLOCK_MASK = (1 << 48) - 1
@@ -15,7 +15,7 @@ class Port:
     last_report: int = 0
     initialized: int = 0
 
-    def step(self, q, now, cfg, can_insert=True):
+    def step(self, q, now, cfg, can_insert=True, *, fixed=None):
         p, f = cfg["predictor"], cfg["fsm"]
         if not self.initialized:
             self.prev_q, self.last_epoch, self.initialized = q, now, 1
@@ -36,7 +36,11 @@ class Port:
                 near = q + p["near_horizon"] * self.trend_q8 // 256
                 far = q + p["far_horizon"] * self.trend_q8 // 256
                 threshold = cfg["queue"]["event_threshold_packets"]
-                target = 2 if q >= threshold or near >= threshold else (1 if far >= threshold else 0)
+                if fixed is None:
+                    target = 2 if q >= threshold or near >= threshold else (1 if far >= threshold else 0)
+                else:
+                    watch, burst = fixed
+                    target = 2 if q >= burst else (1 if q >= watch else 0)
                 if target >= self.state:
                     self.state, self.recovery_count = target, 0
                 else:
