@@ -399,6 +399,25 @@ The [analysis](analysis/generalization.py) keeps every configuration and whole-r
 - `shifts.csv` subtracts the 72-packet hold MAE from each other pattern's MAE. `differences.csv` subtracts the predictive sampler with the floor from each alternative. Both use 5,000 paired bootstrap draws of complete seeds for 95% intervals. Each draw determines the worst pattern separately for each sampler.
 - The [plots](analysis/plot_generalization.py) show per-pattern error and overhead, mean and worst error by rate, and changes relative to the 72-packet hold. Each figure is available as PDF and PNG.
 
+### Match link overhead on independent queue trajectories
+
+The [calibration experiment](experiments/calibration.py) takes the previous trajectory directory as input. It copies the original configurations and plan endpoints and generates fresh traffic with the same four patterns. Seeds 191 through 193 supply nine calibration runs. Seeds 201 through 208 supply 24 test runs.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.calibration build/generalization-RUN_ID
+.venv/bin/python -m analysis.calibration build/calibration-RUN_ID
+python3 -m analysis.plot_calibration build/calibration-RUN_ID
+```
+
+At each service rate, the [calibration code](analysis/calibration.py) measures both links' added bytes for every distinct configuration in `plans.csv`. It averages overhead across calibration seeds without evaluating reconstruction. The four families share a feasible interval from the largest minimum cost to the smallest maximum cost. The primary target is 1% at every rate. The lower and upper limits are secondary targets specific to each rate.
+
+The experiment saves endpoint costs in `calibration-costs.csv` and freezes whole-run probabilities in `frozen.csv` before testing. For each family, a target between two adjacent costs selects the higher-cost configuration with probability equal to the fraction of the interval below the target. An exact match uses a single configuration. Targets outside the shared interval stop calibration.
+
+The previous 1% cap configuration with the predictive sampling floor runs online throughout. Replay checks its receiver records and link bytes. Test results are expectations over full-run replays with the frozen probabilities. The analysis retains the original `cap-1.0` plans alongside `matched`, `low`, and `high` on these same test traces. Matching the expected overhead for an entire calibration run allows individual patterns and test runs to differ in cost.
+
+The analysis uses the same event windows, equal pattern weights, and paired bootstrap as the preceding experiment. Both `differences.csv` (50 ms MAE in packets) and `cost_gaps.csv` (percentage points) subtract the second family from the first. Each depth trigger is paired with the predictor using the same floor setting. A third comparison subtracts the predictor with the floor from the original predictor. Worst MAE compares each family's largest pattern mean. The [plots](analysis/plot_calibration.py) show the paired gaps by pattern, results by service rate, and sensitivity to the calibration target.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

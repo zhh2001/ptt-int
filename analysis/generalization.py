@@ -21,6 +21,8 @@ from experiments.confirm import WINDOWS
 from experiments.generalization import HOLD, PATTERNS, REFERENCE, SEEDS
 from experiments.transfer import RATES
 
+FLOOR_PAIRS = tuple((family, "floor") for family in FAMILIES if family != "floor")
+
 
 def observed(run, trains):
     points = [p for p in read_t1(run) if p.switch_id == 2]
@@ -59,7 +61,7 @@ def pattern_metrics(events, trains, original_bytes, threshold):
     }
 
 
-def collect(root, rate, cfg, plans):
+def collect(root, rate, cfg, plans, seeds=SEEDS):
     folder = root / str(rate)
     deployed = yaml.safe_load((folder / "config.yaml").read_text())
     online = online_policy(deployed)
@@ -68,7 +70,7 @@ def collect(root, rate, cfg, plans):
     policies = sorted(set(chain.from_iterable(plans.values())))
     scores = []
     logs = defaultdict(list)
-    for seed in SEEDS:
+    for seed in seeds:
         run = folder / f"test-{seed}"
         details = defaultdict(list)
         results = list(
@@ -138,11 +140,11 @@ def pooled(rows):
         )
 
 
-def estimates(group, draws):
-    """Reselect the largest pattern mean on each paired bootstrap draw."""
+def estimates(group, draws, field="mae50"):
+    """Use the same seed indices for every pattern and reselect the maximum on each draw."""
     samples = {}
     for kind in PATTERNS:
-        values = [r["mae50"] for r in group[kind]]
+        values = [r[field] for r in group[kind]]
         samples[kind] = [fmean(values)] + [fmean(values[i] for i in ids) for ids in draws]
     columns = list(samples.values())
     samples["mean"] = [fmean(col) for col in zip(*columns)]
@@ -156,15 +158,15 @@ def difference(first, second):
     return {"difference": delta[0], "lo95": draws[125], "hi95": draws[-126]}
 
 
-def summarize(rows):
+def summarize(rows, *, seeds=SEEDS, pairs=FLOOR_PAIRS):
     rng = random.Random(2027)
-    draws = [rng.choices(range(len(SEEDS)), k=len(SEEDS)) for _ in range(5000)]
+    draws = [rng.choices(range(len(seeds)), k=len(seeds)) for _ in range(5000)]
     groups = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     for row in rows:
         groups[row["service_pps"], row["plan"]][row["family"]][row["kind"]].append(row)
     tables = defaultdict(list)
     for (rate, plan), families in groups.items():
-        samples = {}
+        samples, costs = {}, {}
         for family in FAMILIES:
             patterns = families[family]
             keys = {"service_pps": rate, "plan": plan, "family": family}
@@ -172,7 +174,7 @@ def summarize(rows):
             for kind in PATTERNS:
                 group = patterns[kind]
                 group.sort(key=lambda r: r["seed"])
-                if tuple(r["seed"] for r in group) != SEEDS:
+                if tuple(r["seed"] for r in group) != seeds:
                     raise ValueError(f"incomplete pairing for {keys} {kind}")
                 means.append(
                     dict(
@@ -191,6 +193,7 @@ def summarize(rows):
                 )
             )
             sim = samples[family] = estimates(patterns, draws)
+            costs[family] = estimates(patterns, draws, "cost")
             for kind in PATTERNS:
                 if kind != REFERENCE:
                     tables["shifts"].append(
@@ -201,32 +204,35 @@ def summarize(rows):
                             **difference(sim[kind], sim[REFERENCE]),
                         )
                     )
-        for first in FAMILIES:
-            if first == "floor":
-                continue
-            for kind, ref in samples["floor"].items():
-                tables["differences"].append(
-                    dict(
-                        service_pps=rate,
-                        plan=plan,
-                        first=first,
-                        second="floor",
-                        kind=kind,
-                        **difference(samples[first][kind], ref),
-                    )
-                )
+        for first, second in pairs:
+            for kind, ref in samples[second].items():
+                keys = {
+                    "service_pps": rate,
+                    "plan": plan,
+                    "first": first,
+                    "second": second,
+                    "kind": kind,
+                }
+                tables["differences"].append(dict(**keys, **difference(samples[first][kind], ref)))
+                if kind != "worst":
+                    gap = difference(costs[first][kind], costs[second][kind])
+                    tables["cost_gaps"].append(dict(**keys, **gap))
     return tables
 
 
 def analyze(root):
     cfg = yaml.safe_load((root / "config.yaml").read_text())
     plans = load_plans(root, cfg)
+    evaluate_plans(root, cfg, plans, SEEDS, FLOOR_PAIRS)
+
+
+def evaluate_plans(root, cfg, plans, seeds, pairs):
     with ProcessPoolExecutor(len(RATES)) as pool:
-        jobs = [pool.submit(collect, root, rate, cfg, plans[rate]) for rate in RATES]
+        jobs = [pool.submit(collect, root, rate, cfg, plans[rate], seeds) for rate in RATES]
         rows = [r for job in jobs for r in job.result()]
     rows += list(pooled(rows))
     write_csv(root / "seeds.csv", rows)
-    for name, records in summarize(rows).items():
+    for name, records in summarize(rows, seeds=seeds, pairs=pairs).items():
         write_csv(root / f"{name}.csv", records)
 
 

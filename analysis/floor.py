@@ -124,10 +124,10 @@ def hulls(root):
     return {key: frontier(points) for key, points in by_rate.items()}
 
 
-def load_plans(root, cfg):
+def load_plans(root, cfg, filename="plans.csv"):
     labels = {p.label: p for p in options(cfg)}
     by_rate = defaultdict(lambda: defaultdict(dict))
-    with (root / "plans.csv").open(newline="") as stream:
+    with (root / filename).open(newline="") as stream:
         for r in csv.DictReader(stream):
             p = labels[r["policy"]]
             by_rate[int(r["service_pps"])][r["plan"], p.name][p] = float(r["probability"])

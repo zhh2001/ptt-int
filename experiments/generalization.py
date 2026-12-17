@@ -71,10 +71,10 @@ class PairedTraffic(Traffic):
             start += target + HOLD + DRAIN
 
 
-def prepare(source, root):
+def prepare(source, root, *, seeds=SEEDS):
     for name in ("config.yaml", "plans.csv"):
         shutil.copyfile(source / name, root / name)
-    write_csv(root / "schedule.csv", cells(SEEDS))
+    write_csv(root / "schedule.csv", cells(seeds))
     for rate in RATES:
         folder = root / str(rate)
         folder.mkdir()
