@@ -121,7 +121,19 @@ def drawdown(window):
     return {"max_drawdown": largest, "below_peak_points": below, "below_peak_error_sum": errors}
 
 
-def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None, deployed_cfg=None):
+def evaluate(
+    directory,
+    seed,
+    policies,
+    cfg,
+    windows,
+    same_us,
+    *,
+    details=None,
+    deployed_cfg=None,
+    config_for=None,
+):
+    """Reuse the trace and queue definition across candidate sampler configurations."""
     trace = load_trace(directory)
     with (directory / "trains.csv").open(newline="") as stream:
         trains = list(csv.DictReader(stream))
@@ -129,9 +141,11 @@ def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None, 
     if len(labels) != len(trace.bottleneck):
         raise ValueError(f"{directory}: train sizes do not match trace")
     # Counterfactual settings share the trace but can change the deployed policy's records.
-    default = online_policy(cfg) if deployed_cfg is None or cfg == deployed_cfg else None
+    deployed = cfg if deployed_cfg is None else deployed_cfg
+    default = online_policy(deployed)
     for policy in policies:
-        run = replay(trace, policy, cfg, verify=policy == default)
+        sampler = cfg if config_for is None else config_for(policy)
+        run = replay(trace, policy, sampler, verify=policy == default and sampler == deployed)
         by_window = defaultdict(list)
         for event, ms, window in event_windows(
             run.points, cfg["queue"], windows, include_same_us=same_us == "include"

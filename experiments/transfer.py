@@ -88,12 +88,12 @@ def prepare(source, root):
     )
 
 
-def collect_runs(root, cells=None, *, per_rate=False):
+def collect_runs(root, cells=None, *, per_rate=False, split="test"):
     for cell in schedule() if cells is None else cells:
         rate, mix, seed = cell["rate"], cell["mix"], cell["seed"]
         build = root / str(rate) if per_rate else root
         cfg = yaml.safe_load((build / "config.yaml").read_text())
-        directory = root / str(rate) / mix / f"test-{seed}"
+        directory = root / str(rate) / mix / f"{split}-{seed}"
         traffic = MixedTraffic(mix, seed, rate)
         for attempt in range(2):
             print(directory, flush=True)

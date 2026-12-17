@@ -278,6 +278,28 @@ The [analysis](analysis/horizons.py) separates transfer seeds 91 through 98 from
 - `segments.csv` separates the first and last 25 ms of the primary window. Each part retains the full 50 ms denominator. `segment-means.csv` averages events within a run and weights the three mixes equally per seed.
 - The [plots](analysis/plot_horizons.py) export the seven configurations (`horizons`) and the lead-time and error differences (`mechanism`) in PDF and PNG.
 
+### Tune shared and rate-specific samplers under byte caps
+
+The [budget experiment](experiments/budgets.py) compares the predictive and static depth triggers at 500, 1,000, and 2,000 packets/s. Both use a minimum update interval equal to the nominal service time of five packets. The near horizon keeps its base epoch count. The far horizon keeps at least its nominal duration at 1,000 packets/s, so its epoch count doubles at 2,000 packets/s. The upstream switch uses 5 ms updates and the base horizons.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.budgets --workers 4
+.venv/bin/python -m analysis.budgets build/budgets-RUN_ID
+python3 -m analysis.plot_budgets build/budgets-RUN_ID
+```
+
+The experiment collects all nine combinations of rate and traffic mix for each tuning seed (121 through 123) with the observation build of `config/change.yaml`. The [analysis](analysis/budgets.py) evaluates 40 predictive and 1,200 static settings on the same dequeues. Both families use QUIET limits of 3, 4, 6, or 8 packets, a WATCH limit of 2, a BURST limit of 1, and an 8-packet fall limit below the release depth. Predictive settings use ordered powers of two from 1 through 16. Static WATCH and BURST thresholds range from 4 to 96 packets in steps of 4, with WATCH at or below BURST.
+
+At each cap from 0.6% through 1.2% in steps of 0.1 percentage points, each family minimizes mean pre-crossing MAE over 50 ms. Shared settings must meet the mean tuning cap at every rate. Rate-specific settings minimize the same objective separately at each rate. Within each seed and rate, MAE weights all three mixes equally and cost uses the ratio of summed extra bytes to summed original bytes. Shared selection weights rates equally. Ties favor lower peak mean overhead across the relevant rates, then policy order.
+
+The experiment saves `selection.csv` before deploying the shared 1% predictive selection on seeds 131 through 138. Each rate has its own compiled configuration. All selected policies replay on the test traces, with receiver and link-byte checks for the deployed sampler. The 10 and 25 ms windows and the nominal service time of 50 packets reuse the 50 ms selections.
+
+- `tuning.csv` reports candidate scores. An empty policy in `selection.csv` indicates that no candidate met the cap. Test overhead is measured independently.
+- `comparison.csv` reports static minus predictive MAE and paired 95% bootstrap intervals. The `all` rows keep all nine rate and mix combinations together for each resampled seed. A rate-specific result spans all rates only when each rate has a feasible selection.
+- `sharing.csv` reports shared minus rate-specific error and cost for each family at each rate and across all rates. `heldout.csv` contains per-seed scores across the three mixes. Each rate directory includes `events.csv` and `trains.csv` for the shared 1% comparison.
+- The [plots](analysis/plot_budgets.py) export the 1% comparison (`primary`), paired differences (`budget-effects`), and measured error and cost curves (`shared` and `per_rate`) in PDF and PNG.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
