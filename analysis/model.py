@@ -14,6 +14,7 @@ class Port:
     sample_counter: int = 0
     last_report: int = 0
     initialized: int = 0
+    report_code: int | None = None
 
     def step(self, q, now, cfg, can_insert=True, *, fixed=None):
         p, f = cfg["predictor"], cfg["fsm"]
@@ -50,16 +51,31 @@ class Port:
                         self.recovery_count = 0
                 self.prev_q = q
             self.last_epoch = now
-        period = cfg["sampling"]["watch_mask" if self.state == 1 else "quiet_mask"] + 1
-        emit = self.state == 2 or self.sample_counter % period == 0
-        reason = (3 if q >= cfg["queue"]["event_threshold_packets"] else 2) if self.state == 2 else self.state
+        change = cfg.get("change")
+        if change:
+            if self.report_code is None:
+                self.report_code = 0
+            limit = (change["quiet_packets"], change["watch_packets"], 1)[self.state]
+            if not self.report_code:
+                emit, reason = True, 5
+            else:
+                diff = q + 1 - self.report_code
+                if diff < 0:
+                    limit = change.get("fall_packets", limit)
+                emit, reason = abs(diff) >= limit, 6 if diff >= 0 else 7
+        else:
+            period = cfg["sampling"]["watch_mask" if self.state == 1 else "quiet_mask"] + 1
+            emit = self.state == 2 or self.sample_counter % period == 0
+            reason = (3 if q >= cfg["queue"]["event_threshold_packets"] else 2) if self.state == 2 else self.state
         self.sample_counter = (self.sample_counter + 1) % (1 << 32)
         if not emit and ((now - self.last_report) & CLOCK_MASK) >= cfg["freshness"]["max_silence_us"]:
             emit, reason = True, 4
         if emit and can_insert:
             self.last_report = now
+            if change:
+                self.report_code = q + 1
         far = q + p["far_horizon"] * self.trend_q8 // 256
         return emit, reason, min(far, 0x7FFFF)
 
     def registers(self):
-        return asdict(self)
+        return {name: value for name, value in asdict(self).items() if value is not None}

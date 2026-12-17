@@ -16,15 +16,38 @@ class Policy(NamedTuple):
         return "-".join(map(str, (self.name, *self.args)))
 
 
+def online_policy(cfg):
+    p = cfg["predictor"]
+    horizons = (p["near_horizon"], p["far_horizon"])
+    if "change" in cfg:
+        c = cfg["change"]
+        args = (*horizons, c["quiet_packets"], c["watch_packets"])
+        if "fall_packets" in c:
+            return Policy("asym", (*args, c["fall_packets"]))
+        return Policy("adaptive", args)
+    return Policy("ptt", horizons)
+
+
 def candidates(cfg):
     threshold = cfg["queue"]["event_threshold_packets"]
-    for near in (1, 2, 4, 8):
-        for far in (2, 4, 8, 16):
-            if near < far:
-                yield Policy("ptt", (near, far))
-    for burst in range(threshold, 0, -4):
-        for watch in range(burst, 0, -4):
-            yield Policy("fixed", (watch, burst))
+    horizons = [(n, f) for n in (1, 2, 4, 8) for f in (2, 4, 8, 16) if n < f]
+    levels = [(w, b) for b in range(threshold, 0, -4) for w in range(b, 0, -4)]
+    for pair in horizons:
+        yield Policy("ptt", pair)
+    for pair in levels:
+        yield Policy("fixed", pair)
+    if "change" in cfg:
+        for quiet in (3, 4, 6, 8):
+            for pair in horizons:
+                for name, watch in (("adaptive", 2), ("binary", quiet), ("early", 1)):
+                    yield Policy(name, (*pair, quiet, watch))
+                for name, watch in (("asym", 2), ("binaryasym", quiet), ("earlyasym", 1)):
+                    yield Policy(name, (*pair, quiet, watch, 8))
+            for pair in levels:
+                yield Policy("level", (*pair, quiet, 2))
+                yield Policy("levelasym", (*pair, quiet, 2, 8))
+        for rise in range(1, 9):
+            yield Policy("directional", (rise, 8))
     for delta in range(1, 33):
         yield Policy("delta", (delta,))
     for period in range(2, 33):
@@ -38,28 +61,53 @@ class Sampler:
 
     def __init__(self, policy, cfg):
         self.policy = policy
-        self.cfg = cfg
+        # A trace captured with change sampling can also replay the original masks.
+        self.cfg = cfg.copy()
+        self.cfg.pop("change", None)
         self.port = Port()
         self.last_depth = None
-        if policy.name == "ptt":
-            near, far = policy.args
-            predictor = dict(cfg["predictor"], near_horizon=near, far_horizon=far)
-            self.cfg = dict(cfg, predictor=predictor)
+        self.fixed = None
+        self.uses_fsm = policy.name in (
+            "ptt",
+            "fixed",
+            "adaptive",
+            "level",
+            "binary",
+            "early",
+            "asym",
+            "levelasym",
+            "binaryasym",
+            "earlyasym",
+        )
+        if self.uses_fsm:
+            a, b, *limits = policy.args
+            if policy.name in ("fixed", "level", "levelasym"):
+                self.fixed = (a, b)
+            else:
+                self.cfg["predictor"] = dict(cfg["predictor"], near_horizon=a, far_horizon=b)
+            if limits:
+                self.cfg["change"] = {"quiet_packets": limits[0], "watch_packets": limits[1]}
+                if len(limits) == 3:
+                    self.cfg["change"]["fall_packets"] = limits[2]
 
     def step(self, point):
         q, now = point.qdepth, point.egress_ts_us
         port, cfg = self.port, self.cfg
         name, args = self.policy
-        if name in ("ptt", "fixed"):
-            fixed = args if name == "fixed" else None
-            return port.step(q, now, cfg, fixed=fixed)[0]
+        if self.uses_fsm:
+            return port.step(q, now, cfg, fixed=self.fixed)[0]
 
         if name == "full":
             return True
         if name == "periodic":
             emit = port.sample_counter % args[0] == 0
-        elif name == "delta":
-            emit = self.last_depth is None or abs(q - self.last_depth) >= args[0]
+        elif name in ("delta", "directional"):
+            rise, fall = args[0], args[-1]
+            emit = (
+                self.last_depth is None
+                or q - self.last_depth >= rise
+                or self.last_depth - q >= fall
+            )
         elif name == "reactive":
             port.state = 2 if q >= cfg["queue"]["event_threshold_packets"] else 0
             emit = port.state == 2 or (port.sample_counter & cfg["sampling"]["quiet_mask"]) == 0

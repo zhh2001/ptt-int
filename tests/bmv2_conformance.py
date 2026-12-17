@@ -266,6 +266,46 @@ class ConformanceTests(unittest.TestCase):
         self.assertEqual([r.inserted for r in rows], [1, 0, 1, 0, 0, 1])
         self.assertEqual([r.ptt_bytes for r in rows], [20, 0, 20, 0, 104, 32])
 
+    def test_change_thresholds_track_only_successful_reports(self):
+        for asymmetric in (False, True):
+            cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
+            if not asymmetric:
+                del cfg["change"]["fall_packets"]
+            with self.subTest(asymmetric=asymmetric), tempfile.TemporaryDirectory() as d:
+                config = Path(d) / "change.yaml"
+                config.write_text(yaml.safe_dump(cfg))
+                binary = compile_adapter(d, config)
+                old_sw, old_cfg = self.sw, self.cfg
+                with Switch(binary) as sw:
+                    self.sw, self.cfg = sw, cfg
+                    try:
+                        self.model = Port()
+                        full = [PTTHop() for _ in range(8)]
+                        self.assertFalse(self.step(10, 0, hops=full)[0])
+                        self.assertEqual(self.step(10, 1)[:2], (True, 5))
+                        self.assertFalse(self.step(12, 2)[0])
+                        self.assertFalse(self.step(13, 3, hops=full)[0])
+                        self.assertEqual(self.step(13, 4)[:2], (True, 6))
+                        self.assertEqual(self.step(10, 5)[0], not asymmetric)
+                        self.assertEqual(self.step(5, 6)[:2], (True, 7))
+                        self.assertEqual(self.step(5, 100006)[:2], (True, 4))
+                        # Force WATCH and BURST at real epoch boundaries.
+                        self.step(30, 105006)
+                        self.assertEqual(self.model.state, 1)
+                        self.assertFalse(self.step(31, 105007)[0])
+                        self.assertTrue(self.step(32, 105008)[0])
+                        self.step(90, 110006)
+                        self.assertEqual(self.model.state, 2)
+                        self.assertFalse(self.step(90, 110007)[0])
+                        self.assertTrue(self.step(91, 110008)[0])
+                        other = Port()
+                        self.step(0x7FFFF, CLOCK_MASK - 1, model=other, port=2)
+                        self.assertEqual(other.report_code, 1 << 19)
+                        self.step(0, 3, model=other, port=2)
+                        self.assert_registers()
+                    finally:
+                        self.sw, self.cfg = old_sw, old_cfg
+
     def test_alternate_configuration_is_executed(self):
         cfg = copy.deepcopy(self.cfg)
         cfg["predictor"].update(epoch_us=1000, ewma_alpha_shift=3, near_horizon=4, far_horizon=16)

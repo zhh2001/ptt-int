@@ -14,6 +14,9 @@
 #define REASON_PREDICTIVE_NEAR 2
 #define REASON_EMERGENCY_THRESHOLD 3
 #define REASON_FRESHNESS 4
+#define REASON_INITIAL 5
+#define REASON_RISE 6
+#define REASON_FALL 7
 
 header ethernet_t {
     bit<48> dstAddr;

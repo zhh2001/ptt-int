@@ -1,4 +1,4 @@
-.PHONY: compare all build test integration check clean t1 t1-observe build-observe
+.PHONY: ablate compare all build test integration check clean t1 t1-observe build-observe
 T1_PYTHON ?= $(CURDIR)/.venv/bin/python
 
 all: build
@@ -28,4 +28,12 @@ compare: build-observe build/bin/p4ctl
 	@run=$$(mktemp -d build/compare-XXXXXXXX) && \
 		echo "T1 comparison in $$run" && \
 		sudo "$(T1_PYTHON)" -B -m experiments.workload "$$run" && \
+		"$(T1_PYTHON)" -m analysis.compare "$$run"
+
+ablate: export PATH := $(dir $(T1_PYTHON)):$(PATH)
+ablate: build/bin/p4ctl
+	bash scripts/build.sh --observe config/change.yaml build/change
+	@run=$$(mktemp -d build/ablation-XXXXXXXX) && \
+		echo "T1 ablation in $$run" && \
+		sudo "$(T1_PYTHON)" -B -m experiments.workload "$$run" --change && \
 		"$(T1_PYTHON)" -m analysis.compare "$$run"

@@ -3,7 +3,7 @@
 control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                      in bit<19> q, in bit<48> now) {
     register<bit<12>>(1) switch_id_reg;
-    // Exactly the eight per-port registers and widths.
+    // The change-based sampler adds one optional per-port register.
     register<bit<32>>(512) prev_q_reg;
     register<bit<32>>(512) trend_q8_reg;
     register<bit<48>>(512) last_epoch_reg;
@@ -12,6 +12,11 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
     register<bit<32>>(512) sample_counter_reg;
     register<bit<48>>(512) last_report_reg;
     register<bit<1>>(512) initialized_reg;
+
+#ifdef CHANGE_QUIET
+    // Zero denotes no successful record. Other values encode depth plus one.
+    register<bit<20>>(512) report_code_reg;
+#endif
 
     apply {
         if (hdr.ipv4.isValid() && hdr.udp.isValid()) {
@@ -33,6 +38,11 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
             bool emit;
             bit<3> reason;
             bit<16> extra;
+#ifdef CHANGE_QUIET
+            bit<20> report_code;
+            bit<20> current_code = (bit<20>)q + 1;
+            bit<20> limit;
+#endif
 #ifdef PTT_QUEUE_TRACE
             bit<1> normal_epoch = 0;
             bit<1> inserted = 0;
@@ -108,6 +118,24 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 // Current projection even between epochs or on reset.
                 // Only normal epochs above change the committed FSM state.
                 far_q = q32 + (trend >> FAR_SHIFT);
+#ifdef CHANGE_QUIET
+                report_code_reg.read(report_code, port);
+                limit = state == STATE_BURST ? (bit<20>)1 :
+                        (state == STATE_WATCH ? (bit<20>)CHANGE_WATCH : (bit<20>)CHANGE_QUIET);
+                if (report_code == 0) {
+                    emit = true;
+                    reason = REASON_INITIAL;
+                } else if (current_code >= report_code) {
+                    emit = current_code - report_code >= limit;
+                    reason = REASON_RISE;
+                } else {
+#ifdef CHANGE_FALL
+                    limit = CHANGE_FALL;
+#endif
+                    emit = report_code - current_code >= limit;
+                    reason = REASON_FALL;
+                }
+#else
                 if (state == STATE_BURST) {
                     emit = true;
                     reason = q32 >= Q_EVENT ? (bit<3>)REASON_EMERGENCY_THRESHOLD
@@ -119,6 +147,7 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                     emit = (sample_count & (bit<32>)QUIET_MASK) == 0;
                     reason = REASON_PERIODIC_QUIET;
                 }
+#endif
                 // Select BEFORE incrementing.
                 sample_count = sample_count + 1;
                 elapsed = now - last_report;
@@ -162,6 +191,9 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                             hdr.udp.checksum = 0;
                             // Actual insertion only.
                             last_report = now;
+#ifdef CHANGE_QUIET
+                            report_code_reg.write(port, current_code);
+#endif
 #ifdef PTT_QUEUE_TRACE
                             inserted = 1;
 #endif

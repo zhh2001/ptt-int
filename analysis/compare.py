@@ -10,13 +10,35 @@ from typing import NamedTuple
 
 import yaml
 
-from analysis.reconstruction import event_windows, score, summarize
-from analysis.replay import Policy, candidates, load_trace, replay
-from experiments.workload import TEST_SEEDS, TUNE_SEEDS
+from analysis.reconstruction import (
+    event_windows,
+    reconstruction_errors,
+    score,
+    summarize,
+)
+from analysis.replay import Policy, candidates, load_trace, online_policy, replay
+from experiments.workload import (
+    CHANGE_TEST_SEEDS,
+    CHANGE_TUNE_SEEDS,
+    TEST_SEEDS,
+    TUNE_SEEDS,
+)
 
 # Percent of original IPv4 bytes across both monitored transmissions.
 BUDGETS = (0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.5, 2.0)
+CHANGE_BUDGETS = tuple(sorted(set(BUDGETS) | {i / 100 for i in range(80, 101, 2)}))
 FAMILIES = ("ptt", "fixed", "periodic", "delta")
+ABLATIONS = (
+    "asym",
+    "levelasym",
+    "binaryasym",
+    "earlyasym",
+    "directional",
+    "adaptive",
+    "level",
+    "binary",
+    "early",
+)
 
 
 class Result(NamedTuple):
@@ -31,6 +53,9 @@ class Result(NamedTuple):
     mae: float | None
     slow: float | None
     fast: float | None
+    all_mae: float | None = None
+    falling_mae: float | None = None
+    noncrossing_bytes: int | None = None
 
     @property
     def cost(self):
@@ -90,8 +115,7 @@ def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None):
     labels = [t["kind"] for t in trains for _ in range(int(t["count"]))]
     if len(labels) != len(trace.bottleneck):
         raise ValueError(f"{directory}: train sizes do not match trace")
-    predictor = cfg["predictor"]
-    default = Policy("ptt", (predictor["near_horizon"], predictor["far_horizon"]))
+    default = online_policy(cfg)
     for policy in policies:
         run = replay(trace, policy, cfg, verify=policy == default)
         by_window = defaultdict(list)
@@ -132,11 +156,22 @@ def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None):
                         **metrics._asdict(),
                     )
                 )
+        all_mae = falling_mae = noncrossing_bytes = None
         if details is not None:
+            errors = [err for _, _, err in reconstruction_errors(run.points, cfg["queue"])]
+            all_mae = mean(errors)
+            falling_mae = mean(
+                errors[i]
+                for i in range(1, len(errors))
+                if run.points[i].qdepth < run.points[i - 1].qdepth
+            )
+            noncrossing_bytes = 0
             for train in trains:
                 lo = int(train["first_seq"]) - 1
                 hi = lo + int(train["count"])
                 peaks = max(p.qdepth for p in run.points[lo:hi])
+                if peaks < cfg["queue"]["event_threshold_packets"]:
+                    noncrossing_bytes += sum(run.extra_bytes[lo:hi])
                 starts = sum(
                     run.states[i] == 2 and (i == 0 or run.states[i - 1] != 2) for i in range(lo, hi)
                 )
@@ -166,10 +201,13 @@ def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None):
                 stats.mae_packets,
                 mean(m.mae_packets for kind, m in rows if kind == "slow"),
                 mean(m.mae_packets for kind, m in rows if kind == "fast"),
+                all_mae,
+                falling_mae,
+                noncrossing_bytes,
             )
 
 
-def tune(results, primary_ms, budgets=BUDGETS):
+def tune(results, primary_ms, budgets=BUDGETS, families=FAMILIES):
     """Minimize mean run MAE under a common mean cost cap on tuning seeds only."""
     groups = defaultdict(list)
     for result in results:
@@ -182,11 +220,27 @@ def tune(results, primary_ms, budgets=BUDGETS):
             choices[policy.name].append((mae, fmean(r.cost for r in rows), policy))
     selected = {}
     for cap in budgets:
-        for family in FAMILIES:
+        for family in families:
             eligible = [x for x in choices[family] if x[1] <= cap]
             if eligible:
                 selected[cap, family] = min(eligible)[2]
     return selected
+
+
+def matched_variants(anchor):
+    """Hold the 1% tuning winner's horizons and remaining limits fixed."""
+    if anchor is None:
+        return []
+    near, far, quiet, watch, fall = anchor.args
+    return [
+        anchor,
+        Policy("adaptive", (near, far, quiet, watch)),
+        Policy("binaryasym", (near, far, quiet, quiet, fall)),
+        Policy("earlyasym", (near, far, quiet, 1, fall)),
+        Policy("directional", (quiet, fall)),
+        Policy("delta", (quiet,)),
+        Policy("ptt", (near, far)),
+    ]
 
 
 def paired_interval(rows, reference):
@@ -200,16 +254,21 @@ def paired_interval(rows, reference):
     return len(diffs), fmean(diffs), draws[125], draws[-126]
 
 
-def report(results, selected, windows, default, same_us):
+def report(results, selected, windows, default, same_us, families=FAMILIES, *, matched=()):
     groups = defaultdict(list)
     for row in results:
         groups[row.window_ms, row.policy].append(row)
     for ms in windows:
-        for cap in (*BUDGETS, None):
-            if cap is None:
+        caps = (None,) if matched else (*sorted({cap for cap, _ in selected}), None)
+        for cap in caps:
+            if matched:
+                choices = matched
+            elif cap is None and default is None:
+                continue
+            elif cap is None:
                 choices = [default, Policy("reactive"), Policy("full")]
             else:
-                choices = [selected.get((cap, family)) for family in FAMILIES]
+                choices = [selected.get((cap, family)) for family in families]
             for policy in choices:
                 if policy is None:
                     continue
@@ -232,7 +291,11 @@ def report(results, selected, windows, default, same_us):
                     "sd_packets": stdev(maes) if len(maes) > 1 else None,
                     "slow_mae": mean(r.slow for r in rows),
                     "fast_mae": mean(r.fast for r in rows),
+                    "all_mae": mean(r.all_mae for r in rows),
+                    "falling_mae": mean(r.falling_mae for r in rows),
+                    "noncrossing_bytes": mean(r.noncrossing_bytes for r in rows),
                     "pairs": n,
+                    "reference": choices[0].label if choices[0] else None,
                     "diff_vs_ptt": diff,
                     "lo95": lower,
                     "hi95": upper,
@@ -251,33 +314,59 @@ def write_csv(path, rows):
 
 def compare(root, windows, same_us):
     cfg = yaml.safe_load((root / "config.yaml").read_text())
-    p = cfg["predictor"]
-    default = Policy("ptt", (p["near_horizon"], p["far_horizon"]))
+    default = online_policy(cfg)
+    if "change" in cfg:
+        families = ABLATIONS + FAMILIES
+        tune_seeds, test_seeds = CHANGE_TUNE_SEEDS, CHANGE_TEST_SEEDS
+    else:
+        families = FAMILIES
+        tune_seeds, test_seeds = TUNE_SEEDS, TEST_SEEDS
     policies = sorted(set(candidates(cfg)) | {default})
     tuning = []
-    for seed in TUNE_SEEDS:
+    for seed in tune_seeds:
         print(f"Tuning on seed {seed} with {len(policies)} configurations", flush=True)
         tuning.extend(evaluate(root / f"tune-{seed}", seed, policies, cfg, windows, same_us))
-    selected = tune(tuning, windows[0])
-    frozen = sorted(set(selected.values()) | {default, Policy("reactive"), Policy("full")})
+    caps = CHANGE_BUDGETS if "change" in cfg else BUDGETS
+    selected = tune(tuning, windows[0], budgets=caps, families=families)
+    write_results(root / "tuning.csv", tuning, same_us)
+    evaluate_frozen(root, cfg, selected, test_seeds, windows, same_us, families, default)
+
+
+def write_results(path, results, same_us):
+    write_csv(
+        path,
+        (
+            dict(r._asdict(), policy=r.policy.label, overhead_pct=r.cost, same_us=same_us)
+            for r in results
+        ),
+    )
+
+
+def evaluate_frozen(root, cfg, selected, test_seeds, windows, same_us, families, default=None):
+    """Score frozen settings and fixed-parameter variants on the same test runs."""
+    matched = matched_variants(selected.get((1.0, "asym")))
+    frozen = set(selected.values()) | set(matched)
+    if default is not None:
+        frozen.update((default, Policy("reactive"), Policy("full")))
+    frozen = sorted(frozen)
     tested = []
     details = defaultdict(list)
-    for seed in TEST_SEEDS:
+    for seed in test_seeds:
         print(f"Testing seed {seed} with {len(frozen)} frozen configurations", flush=True)
         tested.extend(
             evaluate(root / f"test-{seed}", seed, frozen, cfg, windows, same_us, details=details)
         )
-    for name, results in (("tuning", tuning), ("heldout", tested)):
-        write_csv(
-            root / f"{name}.csv",
-            (
-                dict(r._asdict(), policy=r.policy.label, overhead_pct=r.cost, same_us=same_us)
-                for r in results
-            ),
-        )
+    write_results(root / "heldout.csv", tested, same_us)
     for name in ("events", "trains"):
         write_csv(root / f"{name}.csv", details[name])
-    write_csv(root / "comparison.csv", report(tested, selected, windows, default, same_us))
+    write_csv(
+        root / "comparison.csv", report(tested, selected, windows, default, same_us, families)
+    )
+    if matched:
+        write_csv(
+            root / "matched.csv",
+            report(tested, selected, windows, default, same_us, matched=matched),
+        )
     print(root / "comparison.csv")
 
 

@@ -15,6 +15,8 @@ from control.generate_p4_params import ROOT
 SERVICE_PPS = 1000
 TUNE_SEEDS = (11, 12, 13)
 TEST_SEEDS = tuple(range(21, 29))
+CHANGE_TUNE_SEEDS = (31, 32, 33)
+CHANGE_TEST_SEEDS = tuple(range(41, 49))
 
 
 class Train(NamedTuple):
@@ -56,7 +58,7 @@ def send(tx, dst, trains):
         time.sleep(0.26)
 
 
-def collect(directory, cfg, seed):
+def collect(directory, cfg, seed, pipeline=None):
     from p4net import Network
 
     from collector.parse_pcap import parse_pcap_to_csv
@@ -84,7 +86,8 @@ def collect(directory, cfg, seed):
     packet = cfg["packet"]
     pcap = directory / "receiver.pcap"
     with Network(topology(), external_controller=True, log_dir=directory) as net:
-        configure_path(net, cfg["queue"]["capacity_packets"], SERVICE_PPS, BUILD / "observe")
+        pipeline = pipeline or BUILD / ("change" if "change" in cfg else "observe")
+        configure_path(net, cfg["queue"]["capacity_packets"], SERVICE_PPS, pipeline)
         logs = [sw.log_file for sw in net.switches.values()]
         source, sink = net.host("t1h1"), net.host("t1h2")
         with (
@@ -110,13 +113,16 @@ def collect(directory, cfg, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--change", action="store_true", help="collect the change sampler ablation")
     args = parser.parse_args()
     out = args.output.resolve()
-    text = (ROOT / "config/default.yaml").read_text()
+    config = "change.yaml" if args.change else "default.yaml"
+    text = (ROOT / "config" / config).read_text()
     cfg = yaml.safe_load(text)
     with (out / "config.yaml").open("x") as stream:
         stream.write(text)
-    for split, seeds in (("tune", TUNE_SEEDS), ("test", TEST_SEEDS)):
+    tune, test = (CHANGE_TUNE_SEEDS, CHANGE_TEST_SEEDS) if args.change else (TUNE_SEEDS, TEST_SEEDS)
+    for split, seeds in (("tune", tune), ("test", test)):
         for seed in seeds:
             collect(out / f"{split}-{seed}", cfg, seed)
 

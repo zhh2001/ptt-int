@@ -33,7 +33,7 @@ PYTHONPATH=/path/to/bmv2/site-packages make check
 
 `make check` runs unit tests and actual BMv2 packet tests. Missing tools, missing dependencies, dropped expected packets, or mismatched observations fail the tests. The BMv2 tests use private packet-in sockets, temporary directories, and dynamically chosen Thrift ports; they need no root privileges or host interface changes. Packets still traverse BMv2's real forwarding and egress queues. Processes and sockets are removed on completion.
 
-A separate [test adapter](tests/p4/deterministic.p4) supplies precise queue and 48-bit timestamp inputs to the same production telemetry control. Tests compare every output packet and all eight per-port registers with an integer model. The production entry point always reads real v1model metadata.
+A separate [test adapter](tests/p4/deterministic.p4) supplies precise queue and 48-bit timestamp inputs to the same production telemetry control. Tests compare every output packet and all per-port registers with an integer model. The production entry point always reads real v1model metadata.
 
 ## Run the T1 two-switch smoke test
 
@@ -126,6 +126,36 @@ To replay an existing collection and regenerate the PDF and PNG, replace `RUN_ID
 python3 -m analysis.plot_comparison build/compare-RUN_ID
 ```
 
+### Evaluate state-dependent change thresholds
+
+The optional [change sampler](config/change.yaml) uses the same predictor and state machine. On every eligible dequeue, it compares the current depth with the depth in the last successful local report. The initial setting reports increases of at least 3, 2, or 1 packet in QUIET, WATCH, or BURST, respectively. A decrease of at least 8 packets triggers a report in any state. Omit `fall_packets` to apply the state-dependent limit in both directions. The first report and maximum silence rule still apply.
+
+The sampler adds one 20-bit register per port. Zero means no successful insertion yet. A successful insertion stores the reported depth plus one. A full hop stack leaves the previous depth and timestamp intact. The default configuration omits the `change` section and keeps the original eight registers and sampling masks.
+
+Use the T1 environment and replace each run suffix with the one printed by the preceding command.
+
+```sh
+make ablate
+.venv/bin/python -m experiments.confirm build/ablation-RUN_ID
+python3 -m analysis.plot_ablation build/confirm-RUN_ID
+```
+
+`make ablate` deploys the experimental configuration on both switches, tunes on seeds 31 through 33, and evaluates the frozen settings on seeds 41 through 48. Run `.venv/bin/python -m analysis.compare build/ablation-RUN_ID` to repeat the analysis on the same traces. The search adds the following families to the original comparison.
+
+| Symmetric | Fixed decrease of 8 packets | Rule |
+|---|---|---|
+| `adaptive` | `asym` | Predictive state selects a change limit of Q, 2, or 1 packet. |
+| `level` | `levelasym` | Static WATCH and BURST depth thresholds select the same limits at the same update epochs. |
+| `binary` | `binaryasym` | Keep Q through WATCH and tighten to 1 at BURST. |
+| `early` | `earlyasym` | Tighten to 1 at WATCH and retain it in BURST. |
+| `delta` | `directional` | Use a constant threshold without a state machine. The directional variant searches rise limits from 1 through 8 packets. |
+
+Q ranges over 3, 4, 6, and 8 packets. State-based labels list the two horizons or depth thresholds, then the QUIET and WATCH limits and any fixed decrease limit. The budget sweep includes steps of 0.02 percentage points between 0.8% and 1%. Each family tunes independently. In `comparison.csv`, `diff_vs_ptt` subtracts the MAE of the policy in `reference`, which is the selected `asym` configuration for each budget. In `matched.csv`, variants of the 1% selection keep the remaining parameters fixed without retuning. Their achieved costs can differ.
+
+The [confirmation run](experiments/confirm.py) compiles and deploys the 1% asymmetric selection for the 50 ms objective. It checks the online sampler against the receiver records and link bytes on seeds 51 through 58. All other settings are replayed on these same traces using the previous budget selections. The plot uses the 1% selections and writes `ablation.pdf` and `ablation.png`.
+
+Test results include `all_mae` over all bottleneck dequeues and `falling_mae` over dequeues with lower depth than the immediately preceding dequeue. The `noncrossing_bytes` field counts added bytes on both links for trains whose measured peak stays below the event threshold. Summary rows average these values across seeds.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
@@ -172,7 +202,7 @@ Ethernet | IPv4 | UDP(dst=32768) | PTT shim (8 B) | hop records (12 B each) | pa
 
 The first insertion saves the original UDP destination port and adds 20 bytes. Later selected hops prepend one 12-byte record; unselected hops preserve existing telemetry. Wire/CSV hop index 0 is the most recent insertion. At eight records, a selected hop sets overflow without inserting or advancing its report timestamp. Maximum addition is 104 bytes. IPv4 length and checksum are updated; modified UDP packets use the IPv4-permitted zero UDP checksum.
 
-The hop fields are switch ID (12 bits), egress port (9), state (2), reason (3), queue depth (19), far projection (19), and timestamp low bits (32). State encodings are QUIET=0, WATCH=1, BURST=2. Reasons are QUIET sampling=0, WATCH sampling=1, BURST below current threshold=2, BURST at/above threshold=3, and freshness-forced reporting=4. State and reason are distinct: a retained BURST can report reason 2 without a new predictive transition.
+The hop fields are switch ID (12 bits), egress port (9), state (2), reason (3), queue depth (19), far projection (19), and timestamp low bits (32). State encodings are QUIET=0, WATCH=1, BURST=2. Reasons are QUIET sampling=0, WATCH sampling=1, BURST below current threshold=2, BURST at/above threshold=3, and freshness-forced reporting=4. The change sampler also uses INITIAL=5, RISE=6, and FALL=7. A retained BURST can report reason 2 without a new predictive transition.
 
 Timestamps are switch-local microseconds; the wire field wraps after approximately 71.6 minutes. The collector exposes it as `hop_ts_low_us` and does not claim synchronized time across switches. The encapsulation is the paper's prototype format, not standardized INT-MD. It terminates at a collector; this implementation does not strip PTT or restore UDP ports for ordinary applications. Reserve sufficient path MTU for the added bytes.
 

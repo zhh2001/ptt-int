@@ -16,9 +16,15 @@ SCHEMA = {
 
 
 def parameters(cfg):
-    if not isinstance(cfg, dict) or set(cfg) != set(SCHEMA):
+    schema = SCHEMA
+    if isinstance(cfg, dict) and "change" in cfg:
+        fields = {"quiet_packets", "watch_packets"}
+        if isinstance(cfg["change"], dict) and "fall_packets" in cfg["change"]:
+            fields.add("fall_packets")
+        schema = dict(SCHEMA, change=fields)
+    if not isinstance(cfg, dict) or set(cfg) != set(schema):
         raise ValueError("configuration sections must match the default schema")
-    for section, keys in SCHEMA.items():
+    for section, keys in schema.items():
         values = cfg[section]
         if not isinstance(values, dict) or set(values) != keys:
             raise ValueError(f"{section}: expected keys {sorted(keys)}")
@@ -44,7 +50,19 @@ def parameters(cfg):
         raise ValueError("sampling masks must be 2^n-1, with WATCH < QUIET")
     if not 1 <= pkt["int_port"] <= 65535 or not 1 <= pkt["max_hops"] <= 8:
         raise ValueError("INT port must be in [1, 65535], max_hops in [1, 8]")
+    extra = {}
+    if "change" in cfg:
+        quiet, watch = cfg["change"]["quiet_packets"], cfg["change"]["watch_packets"]
+        if not 1 <= watch <= quiet <= q["capacity_packets"]:
+            raise ValueError("require 1 <= WATCH change <= QUIET change <= capacity")
+        extra = {"CHANGE_QUIET": quiet, "CHANGE_WATCH": watch}
+        if "fall_packets" in cfg["change"]:
+            fall = cfg["change"]["fall_packets"]
+            if not quiet <= fall <= q["capacity_packets"]:
+                raise ValueError("require QUIET change <= falling change <= capacity")
+            extra["CHANGE_FALL"] = fall
     return {
+        **extra,
         "Q_CAP": q["capacity_packets"], "Q_EVENT": q["event_threshold_packets"],
         "Q_RELEASE": q["release_threshold_packets"], "EPOCH_US": epoch,
         "EWMA_ALPHA_SHIFT": p["ewma_alpha_shift"],
