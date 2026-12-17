@@ -35,6 +35,40 @@ class EpochTests(unittest.TestCase):
                 self.assertEqual(port_config(cfg, *pair)["predictor"]["epoch_us"], 5000)
         self.assertNotIn("port_epoch", self.cfg)
 
+    def test_port_horizons_require_a_valid_pair(self):
+        for pair in (
+            {"near_horizon": 4},
+            {"far_horizon": 32},
+            {"near_horizon": 8, "far_horizon": 8},
+            {"near_horizon": 4, "far_horizon": 24},
+            {"near_horizon": 4, "far_horizon": 512},
+        ):
+            cfg = normalized_config(self.cfg, 2000)
+            cfg["port_epoch"].update(pair)
+            with self.subTest(pair=pair), self.assertRaises(ValueError):
+                parameters(cfg)
+
+    def test_port_projection_overrides_only_the_local_prediction(self):
+        cfg = normalized_config(self.cfg, 1000)
+        cfg["port_epoch"].update(near_horizon=8, far_horizon=32)
+        params = parameters(cfg)
+        self.assertEqual((params["PORT_NEAR_SHIFT"], params["PORT_FAR_SHIFT"]), (5, 3))
+        self.assertEqual((params["NEAR_SHIFT"], params["FAR_SHIFT"]), (6, 4))
+
+        def points(switch):
+            return [
+                Dequeue(switch, 2, i, 5000 * (i - 1), q, None)
+                for i, q in enumerate((0, 12, 14, 42), 1)
+            ]
+
+        trace = Trace(points(1), points(2), 1000, 0)
+        pred = Policy("gated", (4, 16, 6, 2, 8))
+        static = Policy("levelgated", (28, 88, 3, 2, 8))
+        run = replay(trace, pred, cfg)
+        self.assertEqual(run.states, [0, 1, 1, 2])
+        self.assertEqual(run.extra_bytes[2], 20)
+        self.assertEqual(replay(trace, static, cfg), replay(trace, static, self.cfg))
+
     def test_invalid_port_or_gap(self):
         for key, value in (
             ("switch_id", 4096),
@@ -69,12 +103,31 @@ class EpochTests(unittest.TestCase):
             "seq": 100,
         }
         rows = [
-            dict(event, window_ms=50, covered_points=9, absolute_error_sum=18, samples=6),
-            dict(event, window_ms=25, covered_points=5, absolute_error_sum=3, samples=4),
+            dict(
+                event,
+                window_ms=50,
+                covered_points=9,
+                absolute_error_sum=18,
+                samples=6,
+                watch_samples=3,
+                burst_samples=2,
+            ),
+            dict(
+                event,
+                window_ms=25,
+                covered_points=5,
+                absolute_error_sum=3,
+                samples=4,
+                watch_samples=2,
+                burst_samples=2,
+            ),
         ]
         (part,) = window_parts(rows)
         self.assertEqual(part["early_points"], 4)
         self.assertEqual(part["early_samples"], 2)
+        self.assertEqual(part["early_watch_samples"], 1)
+        self.assertEqual(part["early_burst_samples"], 0)
+        self.assertEqual(part["late_burst_samples"], 2)
         self.assertAlmostEqual(part["early_contribution"], 15 / 9)
         self.assertAlmostEqual(part["late_contribution"], 3 / 9)
         self.assertEqual(part["early_contribution"] + part["late_contribution"], 2)

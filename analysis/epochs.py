@@ -55,8 +55,11 @@ def window_parts(events):
             **dict(zip(keys, key, strict=True)),
             "early_points": total - recent["covered_points"],
             "late_points": recent["covered_points"],
-            "early_samples": full["samples"] - recent["samples"],
-            "late_samples": recent["samples"],
+            **{
+                f"{part}_{field}": value
+                for field in ("samples", "watch_samples", "burst_samples")
+                for part, value in (("early", full[field] - recent[field]), ("late", recent[field]))
+            },
             "early_contribution": (full["absolute_error_sum"] - recent["absolute_error_sum"])
             / total,
             "late_contribution": recent["absolute_error_sum"] / total,

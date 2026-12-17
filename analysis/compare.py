@@ -150,6 +150,9 @@ def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None, 
                         for p, err in window
                         if p.port_seq < elevated.sample_seq and err is not None
                     )
+                sample_states = [
+                    run.states[p.port_seq - 1] for p, _ in window if p.sample is not None
+                ]
                 details["events"].append(
                     dict(
                         seed=seed,
@@ -164,7 +167,9 @@ def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None, 
                         burst=burst.status,
                         burst_lead_us=burst.lead_us,
                         burst_sample_lead_us=burst.sample_lead_us,
-                        samples=sum(p.sample is not None for p, _ in window),
+                        samples=len(sample_states),
+                        watch_samples=sample_states.count(1),
+                        burst_samples=sample_states.count(2),
                         absolute_error_sum=sum(err for _, err in window if err is not None),
                         error_before_elevated_sample=before,
                         **drawdown(window),

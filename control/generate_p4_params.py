@@ -15,6 +15,14 @@ SCHEMA = {
 }
 
 
+def horizon_shifts(predictor):
+    near, far = predictor["near_horizon"], predictor["far_horizon"]
+    if not 1 <= near < far <= 256 or any(h & (h - 1) for h in (near, far)):
+        raise ValueError("horizons must be ordered powers of two in [1, 256]")
+    # Q8 projection divides the trend by 256 / horizon.
+    return 8 - (near.bit_length() - 1), 8 - (far.bit_length() - 1)
+
+
 def parameters(cfg):
     schema = SCHEMA
     if isinstance(cfg, dict) and "change" in cfg:
@@ -26,7 +34,10 @@ def parameters(cfg):
                 fields.add("fall_packets")
         schema = dict(SCHEMA, change=fields)
     if isinstance(cfg, dict) and "port_epoch" in cfg:
-        schema = dict(schema, port_epoch={"switch_id", "egress_port", "epoch_us"})
+        fields = {"switch_id", "egress_port", "epoch_us"}
+        if isinstance(cfg["port_epoch"], dict) and "near_horizon" in cfg["port_epoch"]:
+            fields.update(("near_horizon", "far_horizon"))
+        schema = dict(schema, port_epoch=fields)
     if not isinstance(cfg, dict) or set(cfg) != set(schema):
         raise ValueError("configuration sections must match the default schema")
     for section, keys in schema.items():
@@ -40,9 +51,7 @@ def parameters(cfg):
         raise ValueError("require 0 <= release < event <= capacity <= 524287")
     if not 1 <= p["ewma_alpha_shift"] <= 8:
         raise ValueError("Q8 EWMA requires alpha shift in [1, 8]")
-    near, far = p["near_horizon"], p["far_horizon"]
-    if not 1 <= near < far <= 256 or any(h & (h - 1) for h in (near, far)):
-        raise ValueError("horizons must be ordered powers of two in [1, 256]")
+    near_shift, far_shift = horizon_shifts(p)
     epoch = p["epoch_us"]
     gap = epoch * f["gap_reset_multiple"]
     if not 0 < epoch < gap < f["idle_reset_us"] < (1 << 47):
@@ -75,6 +84,8 @@ def parameters(cfg):
             raise ValueError("port_epoch requires a 12-bit switch ID and an egress port in [0, 510]")
         if not 0 < interval < port_gap < f["idle_reset_us"]:
             raise ValueError("port_epoch requires 0 < epoch < gap < idle")
+        if "near_horizon" in override:
+            extra["PORT_NEAR_SHIFT"], extra["PORT_FAR_SHIFT"] = horizon_shifts(override)
         extra.update(PORT_EPOCH_SWITCH=override["switch_id"], PORT_EPOCH_PORT=override["egress_port"],
                      PORT_EPOCH_US=interval, PORT_GAP_RESET_US=port_gap)
     return {
@@ -83,8 +94,8 @@ def parameters(cfg):
         "Q_RELEASE": q["release_threshold_packets"], "EPOCH_US": epoch,
         "EWMA_ALPHA_SHIFT": p["ewma_alpha_shift"],
         "EWMA_DELTA_SHIFT": 8 - p["ewma_alpha_shift"],
-        "NEAR_SHIFT": 8 - (near.bit_length() - 1),
-        "FAR_SHIFT": 8 - (far.bit_length() - 1),
+        "NEAR_SHIFT": near_shift,
+        "FAR_SHIFT": far_shift,
         "RECOVERY_EPOCHS": f["recovery_epochs"], "GAP_RESET_US": gap,
         "IDLE_RESET_US": f["idle_reset_us"],
         "QUIET_MASK": s["quiet_mask"], "WATCH_MASK": s["watch_mask"],

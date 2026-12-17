@@ -7,7 +7,10 @@ CLOCK_MASK = (1 << 48) - 1
 def port_config(cfg, switch_id, egress_port):
     override = cfg.get("port_epoch")
     if override and (switch_id, egress_port) == (override["switch_id"], override["egress_port"]):
-        return dict(cfg, predictor=dict(cfg["predictor"], epoch_us=override["epoch_us"]))
+        predictor = dict(cfg["predictor"], epoch_us=override["epoch_us"])
+        if "near_horizon" in override:
+            predictor.update(near_horizon=override["near_horizon"], far_horizon=override["far_horizon"])
+        return dict(cfg, predictor=predictor)
     return cfg
 
 

@@ -101,6 +101,8 @@ class SamplingTests(unittest.TestCase):
             self.assertEqual(result.mae, 30)
             (event,) = details["events"]
             self.assertEqual(event["samples"], 2)
+            self.assertEqual(event["watch_samples"], 1)
+            self.assertEqual(event["burst_samples"], 0)
             self.assertEqual(event["elevated_lead_us"], 20000)
             self.assertEqual(event["elevated_sample_lead_us"], 5000)
             self.assertEqual(event["error_before_elevated_sample"], 150)

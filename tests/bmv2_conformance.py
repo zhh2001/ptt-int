@@ -358,6 +358,30 @@ class ConformanceTests(unittest.TestCase):
                 finally:
                     self.sw, self.cfg = old_sw, old_cfg
 
+    def test_local_horizons_drive_transitions_and_transmitted_projection(self):
+        cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
+        cfg["port_epoch"] = {"switch_id": 1, "egress_port": 2, "epoch_us": 5000,
+                             "near_horizon": 8, "far_horizon": 32}
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "projection.yaml"
+            config.write_text(yaml.safe_dump(cfg))
+            old_sw, old_cfg = self.sw, self.cfg
+            with Switch(compile_adapter(d, config)) as sw:
+                self.sw, self.cfg = sw, cfg
+                try:
+                    other = Port()
+                    for q, now in [(0, 0), (12, 5000)]:
+                        self.step(q, now)
+                        self.step(q, now, model=other, port=2)
+                    self.assertEqual((self.model.state, other.state), (0, 1))
+                    # An inter-epoch WATCH report carries the local far projection.
+                    self.assertTrue(self.step(14, 5001, model=other, port=2)[0])
+                    self.step(42, 10000)
+                    self.step(42, 10000, model=other, port=2)
+                    self.assertEqual((self.model.state, other.state), (1, 2))
+                finally:
+                    self.sw, self.cfg = old_sw, old_cfg
+
     def test_alternate_configuration_is_executed(self):
         cfg = copy.deepcopy(self.cfg)
         cfg["predictor"].update(epoch_us=1000, ewma_alpha_shift=3, near_horizon=4, far_horizon=16)

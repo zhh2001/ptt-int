@@ -61,7 +61,7 @@ def candidates(cfg):
 class Sampler:
     """One sampler per switch egress. The comparison workload fits two records."""
 
-    def __init__(self, policy, cfg):
+    def __init__(self, policy, cfg, *, port=None):
         self.policy = policy
         # A trace captured with change sampling can also replay the original masks.
         self.cfg = cfg.copy()
@@ -98,6 +98,10 @@ class Sampler:
                         else "fall_packets"
                     )
                     self.cfg["change"][key] = limits[2]
+
+        # A port-specific horizon overrides only the requested egress of the base policy.
+        if port is not None:
+            self.cfg = port_config(self.cfg, *port)
 
     def step(self, point):
         q, now = point.qdepth, point.egress_ts_us
@@ -169,8 +173,8 @@ class Replay(NamedTuple):
 def replay(trace, policy, cfg, *, verify=False):
     if cfg["packet"]["max_hops"] < 2:
         raise ValueError("T1 comparison requires space for both hops")
-    first = Sampler(policy, port_config(cfg, 1, 2))
-    second = Sampler(policy, port_config(cfg, 2, 2))
+    first = Sampler(policy, cfg, port=(1, 2))
+    second = Sampler(policy, cfg, port=(2, 2))
     points, extra, states = [], [], []
     for a, b in zip(trace.upstream, trace.bottleneck, strict=True):
         upstream = first.step(a)

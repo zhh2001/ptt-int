@@ -242,6 +242,8 @@ port_epoch:
   epoch_us: 10000
 ```
 
+The same section accepts an optional pair of `near_horizon` and `far_horizon` values in local epochs. Both must be powers of two with `1 <= near_horizon < far_horizon <= 256`. The override applies to state transitions and the far projection in each transmitted record. Other ports retain the global predictor settings.
+
 At 500, 1,000, and 2,000 packets/s, the bottleneck uses 10, 5, and 2.5 ms, respectively. A gap longer than four local intervals clears the trend. The upstream switch keeps its 5 ms interval. Idle reset and maximum silence remain at 100 ms. The predictive and static triggers share the same update schedule.
 
 ```sh
@@ -257,6 +259,24 @@ The [analysis](analysis/epochs.py) pairs both intervals on each measured trace a
 - `effects.csv` gives fixed minus scaled MAE and overhead in percentage points for each distinct policy. Positive differences indicate lower error or cost with scaling. Both comparisons resample paired seeds for the MAE intervals.
 - `heldout.csv` contains per-seed results. Each rate directory includes `events.csv` and `trains.csv` for the two 1% selections. In `segments.csv`, the absolute errors from the first and last 25 ms each use the full event's covered point count as the denominator. The two contributions sum to the 50 ms MAE.
 - The [plots](analysis/plot_epochs.py) show the two intervals at the 1% tuning cap (`epochs`) and the cost and error of all frozen selections with scaled intervals (`scaled-cost`). Both use the primary window and export PDF and PNG files.
+
+### Separate the near and far horizons at 2,000 packets/s
+
+The [horizon experiment](experiments/horizons.py) keeps the bottleneck update interval at 2.5 ms. It pairs near horizons of 4 and 8 epochs with far horizons of 16 and 32 epochs. The nominal projection spans are 10 or 20 ms for BURST and 40 or 80 ms for WATCH. The primary configuration extends only the far horizon. The upstream switch retains its 5 ms interval and 4/16 horizons. All variants reuse the change thresholds selected under the original 1% tuning cap.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.horizons build/transfer-RUN_ID
+.venv/bin/python -m analysis.horizons build/transfer-RUN_ID build/horizons-RUN_ID
+python3 -m analysis.plot_horizons build/horizons-RUN_ID
+```
+
+The [analysis](analysis/horizons.py) separates transfer seeds 91 through 98 from confirmation seeds 111 through 118. Each seed covers all three mixes. The transfer traces use the original 5 ms predictor online. The confirmation runs deploy the far-only extension. Both sets replay all four horizon pairs, the original 5 ms predictor, and static depth triggers at both intervals. Online replay checks the received records and link bytes.
+
+- `variants.csv` maps each mode to its base policy and local timing. `heldout.csv` gives per-seed results. In `comparison.csv`, positive `diff_vs_primary` values indicate higher MAE than the far-only configuration. The paired intervals resample complete seeds.
+- `events.csv` separates state transitions from actual reports. `lead-shifts.csv` subtracts original lead times from far-only lead times at the same crossing. The elevated state includes WATCH and BURST. `trains.csv` includes BURST activity and bytes on trains that never cross.
+- `segments.csv` separates the first and last 25 ms of the primary window. Each part retains the full 50 ms denominator. `segment-means.csv` averages events within a run and weights the three mixes equally per seed.
+- The [plots](analysis/plot_horizons.py) export the seven configurations (`horizons`) and the lead-time and error differences (`mechanism`) in PDF and PNG.
 
 ## Configure a switch
 

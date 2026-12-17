@@ -50,11 +50,17 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
 #endif
             bit<48> epoch_us = EPOCH_US;
             bit<48> gap_reset_us = GAP_RESET_US;
+            bit<4> near_shift = NEAR_SHIFT;
+            bit<4> far_shift = FAR_SHIFT;
             switch_id_reg.read(switch_id, 0);
 #ifdef PORT_EPOCH_US
             if (switch_id == PORT_EPOCH_SWITCH && eport == PORT_EPOCH_PORT) {
                 epoch_us = PORT_EPOCH_US;
                 gap_reset_us = PORT_GAP_RESET_US;
+#ifdef PORT_NEAR_SHIFT
+                near_shift = PORT_NEAR_SHIFT;
+                far_shift = PORT_FAR_SHIFT;
+#endif
             }
 #endif
 
@@ -98,8 +104,8 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                         if (q32 > prev_q) { delta = q32 - prev_q; }
                         trend = trend - (trend >> EWMA_ALPHA_SHIFT)
                                       + (delta << EWMA_DELTA_SHIFT);
-                        near_q = q32 + (trend >> NEAR_SHIFT);
-                        far_q = q32 + (trend >> FAR_SHIFT);
+                        near_q = q32 + (trend >> near_shift);
+                        far_q = q32 + (trend >> far_shift);
                         if (q32 >= Q_EVENT || near_q >= Q_EVENT) {
                             target = STATE_BURST;
                         } else if (far_q >= Q_EVENT) {
@@ -125,7 +131,7 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 }
                 // Current projection even between epochs or on reset.
                 // Only normal epochs above change the committed FSM state.
-                far_q = q32 + (trend >> FAR_SHIFT);
+                far_q = q32 + (trend >> far_shift);
 #ifdef CHANGE_QUIET
                 report_code_reg.read(report_code, port);
                 limit = state == STATE_BURST ? (bit<20>)1 :
