@@ -379,6 +379,26 @@ Seeds 171 through 178 use all nine queue shapes in each run. The modified predic
 
 Each dataset contains per-seed scores in `seeds.csv`, means in `means.csv`, and first-minus-second differences with 95% paired bootstrap intervals in `differences.csv`. The analysis resamples complete seeds 5,000 times and weights rates equally within a seed. The time contributions (`first25`, `next15`, `last10`) and depth contributions (`low`, `high`) each sum to 50 ms MAE using the full window denominator. The 10 and 25 ms MAEs use their own denominators. Each rate directory contains per-configuration results, with event and episode details for the confirmation runs. The [plots](analysis/plot_floor.py) export the rate comparison, time contributions, and mixed workload transfer as PDF and PNG.
 
+### Transfer frozen samplers across queue trajectories
+
+The [matched workload](experiments/generalization.py) copies the sampling floor experiment's `plans.csv` and rebuilds each pipeline from its frozen configuration. Each of eight fresh seeds (181 through 188) runs at 500, 1,000, and 2,000 packets/s. Each run interleaves four patterns in random order without resetting sampler state between episodes.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.generalization build/floor-RUN_ID
+.venv/bin/python -m analysis.generalization build/generalization-RUN_ID
+python3 -m analysis.plot_generalization build/generalization-RUN_ID
+```
+
+Each pattern has four high targets (104 or 108 packets) and two low targets (88 packets). For a given target slot, all patterns share the same packet count, duration, and background arrivals. Three patterns grow by one packet per service interval, hold at 48, 72, or 84 packets for 48 intervals, then resume growth. The continuous rise spreads the same foreground traffic evenly over the entire buildup. Each episode ends with 260 intervals of background traffic. The per-rate `observed.csv` reports measured peaks and median depths during each scheduled hold. The cumulative arrivals at each dequeue identify the hold boundaries.
+
+The [analysis](analysis/generalization.py) keeps every configuration and whole-run probability fixed. The predictive sampler with the floor runs online under the 1% tuning plan. Replay checks its records and byte counts and estimates the other plans on the same traces. Overhead includes both links and every episode, including those below 96 packets. The 1% cap and common cost apply to tuning data. Test costs appear alongside reconstruction errors.
+
+- `seeds.csv` and `means.csv` give per-pattern results for the primary 50 ms window and the 10 and 25 ms windows. The pooled estimates weight service rates equally within each seed.
+- `summary.csv` reports the equal-weight mean over patterns, the largest pattern mean at 50 ms, the corresponding pattern, and link overhead.
+- `shifts.csv` subtracts the 72-packet hold MAE from each other pattern's MAE. `differences.csv` subtracts the predictive sampler with the floor from each alternative. Both use 5,000 paired bootstrap draws of complete seeds for 95% intervals. Each draw determines the worst pattern separately for each sampler.
+- The [plots](analysis/plot_generalization.py) show per-pattern error and overhead, mean and worst error by rate, and changes relative to the 72-packet hold. Each figure is available as PDF and PNG.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

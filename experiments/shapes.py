@@ -86,13 +86,13 @@ def prepare(budgets, controls, root):
         build(folder)
 
 
-def collect_runs(root, seeds, split):
+def collect_runs(root, seeds, split, *, traffic_factory=ShapeTraffic):
     for cell in cells(seeds):
         rate, seed = cell["rate"], cell["seed"]
         folder = root / str(rate)
         directory = folder / f"{split}-{seed}"
         cfg = yaml.safe_load((folder / "config.yaml").read_text())
-        traffic = ShapeTraffic(seed, rate)
+        traffic = traffic_factory(seed, rate)
         for attempt in range(3):
             print(directory, flush=True)
             try:
