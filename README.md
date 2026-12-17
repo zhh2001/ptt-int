@@ -204,6 +204,33 @@ For each seed the analysis gives the three workload MAEs equal weight and comput
 
 The [analysis](analysis/recovery.py) verifies the deployed configuration against the receiver records and link cost, then compares the frozen policies on paired traces. The primary window is 50 ms. The 10 and 25 ms windows reuse the same settings. In `comparison.csv`, the `pooled` rows resample whole seed groups, preserving the three workloads within each group. `matched.csv` holds the 1% predictive and static selections' state triggers and rise limits fixed while varying only the fall rule. The plot shows pooled error and achieved cost across budgets, plus the paired static-minus-predictive differences at the 1% tuning cap.
 
+### Transfer frozen policies across service rates and traffic mixes
+
+The [transfer experiment](experiments/transfer.py) copies `config.yaml` and `selection.csv` from a recovery run. It deploys the frozen 1% predictive configuration at 500, 1,000, and 2,000 packets/s. The predictor epoch remains 5 ms. The state triggers and change limits stay fixed across all rates and mixes.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.transfer build/recovery-RUN_ID
+.venv/bin/python -m analysis.transfer build/transfer-RUN_ID
+python3 -m analysis.plot_transfer build/transfer-RUN_ID
+```
+
+Each seed from 91 through 98 runs all nine rate and mix combinations in randomized order. Each run contains six episodes targeting 105 to 110 packets and one shorter episode of each shape targeting 86 to 89 packets. The table counts only the six high targets.
+
+| Mix | Direct growth | Reversal | Oscillation |
+|---|---:|---:|---:|
+| Balanced | 2 | 2 | 2 |
+| Growth | 4 | 1 | 1 |
+| Turns | 0 | 3 | 3 |
+
+Within a seed and mix, the sender multiplies all packet times and gaps by 1,000 divided by the service rate. This preserves packet counts, the order of both flows, and offered load relative to service. The measured queue determines which episodes cross. If the receiver capture times out, the collector keeps that attempt in a separate `failed-test-*` directory and retries the same schedule once.
+
+The [analysis](analysis/transfer.py) replays all families selected under the original 1% cap. It also compares the predictive and static depth-dependent policies from the other source budgets. Each rate has per-mix and pooled results. The pooled MAE weights the three mixes equally within each seed. Pooled cost uses total added bytes divided by total original bytes across the mixes. Paired bootstrap intervals resample complete seeds at a given rate.
+
+- `comparison.csv` reports achieved cost and error. The primary 50 ms window and 10 and 25 ms sensitivity windows keep their original definitions.
+- `scaled.csv` selects 100, 50, and 25 ms at 500, 1,000, and 2,000 packets/s, respectively. These windows cover the nominal service time of 50 packets. `exposure.csv` records the actual dequeue count in each window and the run's median spacing between consecutive dequeues with positive queue depth.
+- `transfer.pdf` and `transfer.png` compare both window definitions and link overhead at the original 1% cap. `tradeoff.pdf` and `tradeoff.png` show the frozen budget sweep at each rate.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

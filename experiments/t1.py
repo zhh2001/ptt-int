@@ -97,7 +97,7 @@ def udp_socket(host):
 
 
 @contextmanager
-def capture(source, sink, path, packets):
+def capture(source, sink, path, packets, *, service_pps=QUEUE_PPS):
     command = [
         "tcpdump",
         "-n",
@@ -122,7 +122,7 @@ def capture(source, sink, path, packets):
                 raise RuntimeError("receiver capture failed to start")
             time.sleep(0.01)
         yield
-        if proc.wait(timeout=packets / QUEUE_PPS + 5):
+        if proc.wait(timeout=packets / service_pps + 5):
             raise RuntimeError("receiver capture failed")
 
 

@@ -59,7 +59,7 @@ def send(tx, dst, trains):
         time.sleep(0.26)
 
 
-def collect(directory, cfg, seed, pipeline=None, *, traffic=None):
+def collect(directory, cfg, seed, pipeline=None, *, traffic=None, service_pps=SERVICE_PPS):
     from p4net import Network
 
     from collector.parse_pcap import parse_pcap_to_csv
@@ -88,7 +88,7 @@ def collect(directory, cfg, seed, pipeline=None, *, traffic=None):
     pcap = directory / "receiver.pcap"
     with Network(topology(), external_controller=True, log_dir=directory) as net:
         pipeline = pipeline or BUILD / ("change" if "change" in cfg else "observe")
-        configure_path(net, cfg["queue"]["capacity_packets"], SERVICE_PPS, pipeline)
+        configure_path(net, cfg["queue"]["capacity_packets"], service_pps, pipeline)
         logs = [sw.log_file for sw in net.switches.values()]
         source, sink = net.host("t1h1"), net.host("t1h2")
         with (
@@ -96,7 +96,7 @@ def collect(directory, cfg, seed, pipeline=None, *, traffic=None):
             udp_socket(source) if traffic is not None else nullcontext() as background,
             udp_socket(sink) as plain,
             udp_socket(sink) as reports,
-            capture(source, sink, pcap, count),
+            capture(source, sink, pcap, count, service_pps=service_pps),
         ):
             plain.bind((sink.primary_ip, APP_PORT))
             reports.bind((sink.primary_ip, packet["int_port"]))

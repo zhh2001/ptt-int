@@ -53,13 +53,13 @@ def seed_means(results):
         )
 
 
-def test_runs(directory, cfg, policies):
+def test_runs(directory, cfg, policies, *, seeds=TEST_SEEDS, windows=WINDOWS):
     results = []
     details = defaultdict(list)
-    for seed in TEST_SEEDS:
+    for seed in seeds:
         results.extend(
             evaluate(
-                directory / f"test-{seed}", seed, policies, cfg, WINDOWS, "include", details=details
+                directory / f"test-{seed}", seed, policies, cfg, windows, "include", details=details
             )
         )
     write_results(directory / "heldout.csv", results, "include")
@@ -79,8 +79,8 @@ def variants(anchor):
     return [anchor, Policy(fixed, anchor.args), Policy(symmetric, anchor.args[:-1])]
 
 
-def analyze(root):
-    cfg = yaml.safe_load((root / "config.yaml").read_text())
+def load_selection(root, cfg):
+    """Read the frozen policy labels shared by recovery and transfer runs."""
     labels = {p.label: p for p in grid(cfg)}
     chosen = {}
     with (root / "selection.csv").open(newline="") as stream:
@@ -89,6 +89,12 @@ def analyze(root):
             chosen[float(row["budget_pct"]), policy.name] = policy
     if chosen[1.0, "gated"] != online_policy(cfg):
         raise ValueError("the deployed policy must match the 1% selection")
+    return chosen
+
+
+def analyze(root):
+    cfg = yaml.safe_load((root / "config.yaml").read_text())
+    chosen = load_selection(root, cfg)
     controls = {
         family: variants(chosen[1.0, family])
         for family in ("gated", "levelgated")

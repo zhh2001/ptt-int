@@ -61,16 +61,20 @@ class Traffic:
             first = len(self.arrivals) + 1
             background = rng.choice((200, 250, 300, 350, 400))
             buildup = rng.choice((60, 90, 150, 210, 270))
-            for duration, change in phases(kind, target, buildup):
-                total = round(duration * SERVICE_PPS / 1000) + change
-                bg = round(duration * background / 1000)
-                self.add_phase(jitter, start, duration, total - bg, bg)
-                start += duration
-            # Keep the second flow active between episodes.
-            self.add_phase(jitter, start, 260, 0, round(260 * background / 1000))
-            start += 260
+            start = self.add_episode(jitter, start, kind, target, buildup, background)
             count = len(self.arrivals) + 1 - first
             self.trains.append(Episode(kind, first, count, target, background, buildup))
+
+    def add_episode(self, jitter, start, kind, target, buildup, background, scale=1):
+        """Specify phases in reference milliseconds, then scale only the packet times."""
+        for duration, change in phases(kind, target, buildup):
+            total = round(duration * SERVICE_PPS / 1000) + change
+            bg = round(duration * background / 1000)
+            self.add_phase(jitter, start * scale, duration * scale, total - bg, bg)
+            start += duration
+        # Keep the second flow active between episodes.
+        self.add_phase(jitter, start * scale, 260 * scale, 0, round(260 * background / 1000))
+        return start + 260
 
     def add_phase(self, rng, start, duration, foreground, background):
         times = [(i / foreground, False) for i in range(foreground)]
