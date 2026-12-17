@@ -108,6 +108,19 @@ def timing(run, index, level, queue):
     return Timing("new", lead(start))
 
 
+def drawdown(window):
+    """Measure departures below a previous high within this event window."""
+    peak = largest = below = errors = 0
+    for point, error in window:
+        peak = max(peak, point.qdepth)
+        if point.qdepth < peak:
+            largest = max(largest, peak - point.qdepth)
+            below += 1
+            if error is not None:
+                errors += error
+    return {"max_drawdown": largest, "below_peak_points": below, "below_peak_error_sum": errors}
+
+
 def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None):
     trace = load_trace(directory)
     with (directory / "trains.csv").open(newline="") as stream:
@@ -153,6 +166,7 @@ def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None):
                         samples=sum(p.sample is not None for p, _ in window),
                         absolute_error_sum=sum(err for _, err in window if err is not None),
                         error_before_elevated_sample=before,
+                        **drawdown(window),
                         **metrics._asdict(),
                     )
                 )

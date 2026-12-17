@@ -5,6 +5,7 @@ import csv
 import os
 import random
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -58,7 +59,7 @@ def send(tx, dst, trains):
         time.sleep(0.26)
 
 
-def collect(directory, cfg, seed, pipeline=None):
+def collect(directory, cfg, seed, pipeline=None, *, traffic=None):
     from p4net import Network
 
     from collector.parse_pcap import parse_pcap_to_csv
@@ -77,11 +78,11 @@ def collect(directory, cfg, seed, pipeline=None):
     if os.geteuid() == 0:
         owner = directory.parent.stat()
         os.chown(directory, owner.st_uid, owner.st_gid)
-    trains = list(schedule(seed))
+    trains = list(schedule(seed)) if traffic is None else traffic.trains
     count = sum(t.count for t in trains)
     with (directory / "trains.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(Train._fields)
+        writer.writerow(trains[0]._fields)
         writer.writerows(trains)
     packet = cfg["packet"]
     pcap = directory / "receiver.pcap"
@@ -92,13 +93,18 @@ def collect(directory, cfg, seed, pipeline=None):
         source, sink = net.host("t1h1"), net.host("t1h2")
         with (
             udp_socket(source) as tx,
+            udp_socket(source) if traffic is not None else nullcontext() as background,
             udp_socket(sink) as plain,
             udp_socket(sink) as reports,
             capture(source, sink, pcap, count),
         ):
             plain.bind((sink.primary_ip, APP_PORT))
             reports.bind((sink.primary_ip, packet["int_port"]))
-            send(tx, (sink.primary_ip, APP_PORT), trains)
+            dst = (sink.primary_ip, APP_PORT)
+            if traffic is None:
+                send(tx, dst, trains)
+            else:
+                traffic.send(tx, background, dst)
     counts = write_queue_trace(logs, directory / "queue_trace.csv")
     total, sampled = parse_pcap_to_csv(
         pcap, directory / "telemetry.csv", packet["int_port"], packet["max_hops"]

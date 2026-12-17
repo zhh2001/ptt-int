@@ -156,6 +156,37 @@ The [confirmation run](experiments/confirm.py) compiles and deploys the 1% asymm
 
 Test results include `all_mae` over all bottleneck dequeues and `falling_mae` over dequeues with lower depth than the immediately preceding dequeue. The `noncrossing_bytes` field counts added bytes on both links for trains whose measured peak stays below the event threshold. Summary rows average these values across seeds.
 
+### Test transfer to changing traffic
+
+Use an ablation directory from `make ablate` as the source of the frozen settings. The [traffic generator](experiments/stress.py) compiles its 1% asymmetric selection and runs both switches with that policy. The [analysis](analysis/stress.py) uses the saved selections in `transfer.csv` and the measured traces. Run the following from the repository root with the T1 and plotting prerequisites.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.stress build/ablation-RUN_ID
+.venv/bin/python -m analysis.stress build/stress-RUN_ID
+python3 -m analysis.plot_stress build/stress-RUN_ID
+```
+
+Each seed uses six episodes with four targets of 105 to 110 packets and two targets of 86 to 89 packets in random order. Two UDP flows share the T1 path. One sends evenly spaced packets within each active phase. The other distributes a fixed packet count at random times within each phase, including the 260 ms between episodes. Its nominal rate ranges from 200 to 400 packets/s. The three workloads share episode targets, background rates, and initial buildup durations for a given seed.
+
+| Workload | Intended queue trajectory at 1,000 packets/s |
+|---|---|
+| Background | Rise directly to the target over 60, 90, 150, 210, or 270 ms. |
+| Reversal | Reach 86 packets, drain 12 over 24 ms, then climb to the target. |
+| Oscillation | Reach 74 packets, repeat an 8-packet rise and a 6-packet drop three times, then climb to the target. |
+
+Measured dequeue depths determine events. Each workload uses separate switches for each run. Seeds 61 through 63 tune each workload independently. Seeds 71 through 78 evaluate every comparison on paired traces at 50, 10, and 25 ms. Replay checks the deployed configuration against captured reports and measured bytes.
+
+The analysis compares predictive, static-depth, and constant change thresholds, each with symmetric and asymmetric limits. The root `comparison.csv` separates the following comparisons by `regime`.
+
+- `transfer` reuses the source selections at the 0.82% and 1% tuning caps. Their achieved costs can change on new workloads.
+- `calibrated` sets a common cap to the deployed policy's mean overhead on the new tuning seeds. Each family independently minimizes pre-crossing MAE under that cap.
+- `one_percent` repeats the selection with a 1% cap on each workload.
+- `cost_band` holds the deployed rise and fall limits fixed and selects the most accurate static triggers within 0.01 percentage points of the deployed tuning cost. Here `budget_pct` is the center of the band. If the band contains no candidate, this comparison is omitted.
+- `fall_only` compares the deployed policy with its symmetric counterpart at identical horizons and rise limits.
+
+Each workload directory contains per-seed scores, events, and episode summaries. In `events.csv`, `max_drawdown` measures the largest drop from a previous high within the window. `below_peak_points` and `below_peak_error_sum` count dequeues and accumulate absolute error while depth stays below the running high, including partial recovery. The plot shows static depth minus predictive sampling for both pre-crossing MAE and link overhead. It shows the 0.82% source selections, the calibrated selections, and the cost-band comparison. Open symbols denote paired seeds and filled symbols denote means. Horizontal lines in the error panel give paired 95% bootstrap intervals.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
