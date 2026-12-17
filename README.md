@@ -187,6 +187,23 @@ The analysis compares predictive, static-depth, and constant change thresholds, 
 
 Each workload directory contains per-seed scores, events, and episode summaries. In `events.csv`, `max_drawdown` measures the largest drop from a previous high within the window. `below_peak_points` and `below_peak_error_sum` count dequeues and accumulate absolute error while depth stays below the running high, including partial recovery. The plot shows static depth minus predictive sampling for both pre-crossing MAE and link overhead. It shows the 0.82% source selections, the calibrated selections, and the cost-band comparison. Open symbols denote paired seeds and filled symbols denote means. Horizontal lines in the error panel give paired 95% bootstrap intervals.
 
+### Preserve detail during high-depth reversals
+
+The change sampler accepts `low_fall_packets` in place of `fall_packets`. On a decrease from the last successful report, it uses the current state's rise limit when the current depth is at or above the queue release threshold. Below that depth it uses `low_fall_packets`. For example, with a release threshold of 64, a BURST decrease to 64 packets uses a limit of 1, while a decrease to 63 uses the configured low-depth limit. This check runs on each eligible dequeue without adding a register, a packet field, or a state transition.
+
+The [experiment](experiments/recovery.py) reads only the configuration and tuning runs from a T1 stress directory. It selects one configuration per family and budget across background, reversal, and oscillation traffic. The predictive (`gated`) and static-depth (`levelgated`) families both use a low-depth fall limit of 8 packets. Their labels list the two horizons or state thresholds, the QUIET and WATCH rise limits, and the low-depth fall limit. The search also includes the six families from the stress comparison.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.recovery build/stress-RUN_ID
+.venv/bin/python -m analysis.recovery build/recovery-RUN_ID
+python3 -m analysis.plot_recovery build/recovery-RUN_ID
+```
+
+For each seed the analysis gives the three workload MAEs equal weight and computes the ratio of summed extra bytes to summed original bytes. Tuning uses seeds 61 through 63 at caps from 0.6% through 1.2% in steps of 0.1 percentage points. The experiment saves the choices in `selection.csv` before compiling the 1% predictive selection and collecting new traces on seeds 81 through 88.
+
+The [analysis](analysis/recovery.py) verifies the deployed configuration against the receiver records and link cost, then compares the frozen policies on paired traces. The primary window is 50 ms. The 10 and 25 ms windows reuse the same settings. In `comparison.csv`, the `pooled` rows resample whole seed groups, preserving the three workloads within each group. `matched.csv` holds the 1% predictive and static selections' state triggers and rise limits fixed while varying only the fall rule. The plot shows pooled error and achieved cost across budgets, plus the paired static-minus-predictive differences at the 1% tuning cap.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

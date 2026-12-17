@@ -19,8 +19,11 @@ def parameters(cfg):
     schema = SCHEMA
     if isinstance(cfg, dict) and "change" in cfg:
         fields = {"quiet_packets", "watch_packets"}
-        if isinstance(cfg["change"], dict) and "fall_packets" in cfg["change"]:
-            fields.add("fall_packets")
+        if isinstance(cfg["change"], dict):
+            if "low_fall_packets" in cfg["change"]:
+                fields.add("low_fall_packets")
+            elif "fall_packets" in cfg["change"]:
+                fields.add("fall_packets")
         schema = dict(SCHEMA, change=fields)
     if not isinstance(cfg, dict) or set(cfg) != set(schema):
         raise ValueError("configuration sections must match the default schema")
@@ -56,11 +59,12 @@ def parameters(cfg):
         if not 1 <= watch <= quiet <= q["capacity_packets"]:
             raise ValueError("require 1 <= WATCH change <= QUIET change <= capacity")
         extra = {"CHANGE_QUIET": quiet, "CHANGE_WATCH": watch}
-        if "fall_packets" in cfg["change"]:
-            fall = cfg["change"]["fall_packets"]
-            if not quiet <= fall <= q["capacity_packets"]:
-                raise ValueError("require QUIET change <= falling change <= capacity")
-            extra["CHANGE_FALL"] = fall
+        for key, macro in (("fall_packets", "CHANGE_FALL"), ("low_fall_packets", "CHANGE_LOW_FALL")):
+            if key in cfg["change"]:
+                fall = cfg["change"][key]
+                if not quiet <= fall <= q["capacity_packets"]:
+                    raise ValueError("require QUIET change <= falling change <= capacity")
+                extra[macro] = fall
     return {
         **extra,
         "Q_CAP": q["capacity_packets"], "Q_EVENT": q["event_threshold_packets"],

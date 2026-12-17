@@ -131,6 +131,11 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 } else {
 #ifdef CHANGE_FALL
                     limit = CHANGE_FALL;
+#elif defined(CHANGE_LOW_FALL)
+                    // Use the state limit through high-depth reversals.
+                    if (q32 < Q_RELEASE) {
+                        limit = CHANGE_LOW_FALL;
+                    }
 #endif
                     emit = report_code - current_code >= limit;
                     reason = REASON_FALL;

@@ -306,6 +306,35 @@ class ConformanceTests(unittest.TestCase):
                     finally:
                         self.sw, self.cfg = old_sw, old_cfg
 
+    def test_falling_limit_uses_current_depth_even_between_epochs(self):
+        cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
+        change = cfg["change"]
+        change["low_fall_packets"] = change.pop("fall_packets")
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "gated.yaml"
+            config.write_text(yaml.safe_dump(cfg))
+            old_sw, old_cfg = self.sw, self.cfg
+            with Switch(compile_adapter(d, config)) as sw:
+                self.sw, self.cfg = sw, cfg
+                try:
+                    self.model = Port()
+                    self.step(0, 0)
+                    self.step(96, 5000)
+                    self.assertEqual(self.model.state, 2)
+                    self.assertEqual(self.step(95, 5001)[:2], (True, 7))
+                    self.step(65, 5002)
+                    full = [PTTHop() for _ in range(8)]
+                    self.assertFalse(self.step(64, 5003, hops=full)[0])
+                    self.assertEqual(self.step(64, 5004)[:2], (True, 7))
+                    self.assertFalse(self.step(63, 5005)[0])
+                    self.assertFalse(self.step(57, 5006)[0])
+                    self.assertEqual(self.step(56, 5007)[:2], (True, 7))
+                    self.assertEqual(self.step(57, 5008)[:2], (True, 6))
+                    self.assertEqual(self.model.state, 2)
+                    self.assertEqual(self.step(57, 105008)[:2], (True, 4))
+                finally:
+                    self.sw, self.cfg = old_sw, old_cfg
+
     def test_alternate_configuration_is_executed(self):
         cfg = copy.deepcopy(self.cfg)
         cfg["predictor"].update(epoch_us=1000, ewma_alpha_shift=3, near_horizon=4, far_horizon=16)

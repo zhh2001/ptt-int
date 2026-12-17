@@ -62,6 +62,8 @@ class Port:
                 diff = q + 1 - self.report_code
                 if diff < 0:
                     limit = change.get("fall_packets", limit)
+                    if q < cfg["queue"]["release_threshold_packets"]:
+                        limit = change.get("low_fall_packets", limit)
                 emit, reason = abs(diff) >= limit, 6 if diff >= 0 else 7
         else:
             period = cfg["sampling"]["watch_mask" if self.state == 1 else "quiet_mask"] + 1

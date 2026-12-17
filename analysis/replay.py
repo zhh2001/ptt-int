@@ -22,6 +22,8 @@ def online_policy(cfg):
     if "change" in cfg:
         c = cfg["change"]
         args = (*horizons, c["quiet_packets"], c["watch_packets"])
+        if "low_fall_packets" in c:
+            return Policy("gated", (*args, c["low_fall_packets"]))
         if "fall_packets" in c:
             return Policy("asym", (*args, c["fall_packets"]))
         return Policy("adaptive", args)
@@ -76,19 +78,26 @@ class Sampler:
             "early",
             "asym",
             "levelasym",
+            "gated",
+            "levelgated",
             "binaryasym",
             "earlyasym",
         )
         if self.uses_fsm:
             a, b, *limits = policy.args
-            if policy.name in ("fixed", "level", "levelasym"):
+            if policy.name in ("fixed", "level", "levelasym", "levelgated"):
                 self.fixed = (a, b)
             else:
                 self.cfg["predictor"] = dict(cfg["predictor"], near_horizon=a, far_horizon=b)
             if limits:
                 self.cfg["change"] = {"quiet_packets": limits[0], "watch_packets": limits[1]}
                 if len(limits) == 3:
-                    self.cfg["change"]["fall_packets"] = limits[2]
+                    key = (
+                        "low_fall_packets"
+                        if policy.name in ("gated", "levelgated")
+                        else "fall_packets"
+                    )
+                    self.cfg["change"][key] = limits[2]
 
     def step(self, point):
         q, now = point.qdepth, point.egress_ts_us
