@@ -300,6 +300,36 @@ The experiment saves `selection.csv` before deploying the shared 1% predictive s
 - `sharing.csv` reports shared minus rate-specific error and cost for each family at each rate and across all rates. `heldout.csv` contains per-seed scores across the three mixes. Each rate directory includes `events.csv` and `trains.csv` for the shared 1% comparison.
 - The [plots](analysis/plot_budgets.py) export the 1% comparison (`primary`), paired differences (`budget-effects`), and measured error and cost curves (`shared` and `per_rate`) in PDF and PNG.
 
+### Compare with rate-aware queue-depth triggers
+
+The [rate-aware control experiment](experiments/rate_control.py) gives a depth-based trigger the same configured service rate as the predictor. It preserves the update schedule, change limits, and 96-packet event threshold of the budget experiment. The upstream switch retains the base depth thresholds.
+
+For each base threshold `q` at 1,000 packets/s, let `s` be the bottleneck rate divided by 1,000 packets/s. WATCH and BURST independently select one of three rules.
+
+| Rule | Local threshold | Quantity held fixed before clipping |
+| --- | --- | --- |
+| `depth` | `q` | Queue depth |
+| `delay` | `s * q` | Nominal service time of the queued packets |
+| `margin` | `96 - s * (96 - q)` | Nominal service time of the gap to the event threshold |
+
+The analysis clips each threshold to 1 through 96 packets and rejects settings with WATCH above BURST at any rate. Equal thresholds are allowed. The resulting 6,408 candidates include all 1,200 fixed-depth settings. The margin expresses a depth gap in service units.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.rate_control build/budgets-RUN_ID --workers 4
+.venv/bin/python -m analysis.rate_control build/budgets-RUN_ID build/rate-control-RUN_ID
+python3 -m analysis.plot_rate_control build/rate-control-RUN_ID
+```
+
+The [analysis](analysis/rate_control.py) reuses the tuning traces and fixed-depth scores from seeds 121 through 123. A cached score requires identical bottleneck settings and equivalent upstream decisions. Thresholds above the largest observed upstream depth are unreachable. Selection minimizes mean 50 ms MAE across rates and mixes under two constraints.
+
+- The primary comparison (`shared`) applies each nominal budget cap separately at every rate. It keeps the original predictor and fixed-depth selections.
+- The sensitivity analysis (`predictive_cost`) limits the rate-aware control to the predictor's achieved mean tuning overhead at each rate. Both comparisons report the actual test overhead.
+
+`baseline.csv` preserves the earlier selections. `selection.csv` records each selected rule pair, the local thresholds, and the tuning ceilings. Policy labels list the base WATCH and BURST depths, QUIET and WATCH rise limits, low-depth fall limit, and the two rules in WATCH/BURST order.
+
+The `replay` directory reports the prior test seeds 131 through 138. The `confirmation` directory reports new seeds 141 through 148. Each covers all nine rate and mix combinations per seed. The shared 1% predictive configuration runs online. The depth controls replay on the same queue traces. Each directory includes `comparison.csv` (control minus predictive MAE), `control-gain.csv` (fixed minus rate-aware MAE and overhead under the nominal cap), and `heldout.csv` (per-seed results). The rate directories contain per-event and per-train data for both 1% comparisons. The [plots](analysis/plot_rate_control.py) export the 1% comparison, paired error differences across budgets, and differences in error and overhead by workload mix as PDF and PNG.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

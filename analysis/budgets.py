@@ -148,10 +148,10 @@ def freeze(root, seeds):
     return shared
 
 
-def selections(root, cfg, rate):
+def selections(root, cfg, rate, filename="selection.csv"):
     policies = {p.label: p for p in candidates(cfg)}
     plans = {"shared": {}, "per_rate": {}}
-    with (root / "selection.csv").open(newline="") as stream:
+    with (root / filename).open(newline="") as stream:
         for row in csv.DictReader(stream):
             if int(row["service_pps"]) == rate and row["policy"]:
                 key = float(row["budget_pct"]), row["family"]
@@ -161,13 +161,22 @@ def selections(root, cfg, rate):
 
 def compare_rate(root, rate):
     cfg = yaml.safe_load((root / "config.yaml").read_text())
+    plans = selections(root, cfg, rate)
+    summary, pooled = evaluate_plans(root, rate, plans, TEST_SEEDS, FAMILIES, root / str(rate))
+    return summary, pooled, plans
+
+
+def evaluate_plans(root, rate, plans, seeds, families, output, *, detail_plans=("shared",)):
+    """Score frozen plans on one rate without writing into the source trace directory."""
+    cfg = yaml.safe_load((root / "config.yaml").read_text())
     folder = root / str(rate)
     deployed = yaml.safe_load((folder / "config.yaml").read_text())
-    plans = selections(root, cfg, rate)
     if deployed != sampler_config(cfg, rate, plans["shared"][1.0, "gated"]):
         raise ValueError(f"{rate}: deployment differs from the frozen 1% predictive selection")
     policies = sorted({p for plan in plans.values() for p in plan.values()})
-    primary = {p.label for (cap, _), p in plans["shared"].items() if cap == 1.0}
+    primary = {
+        p.label for name in detail_plans for (cap, _), p in plans[name].items() if cap == 1.0
+    }
     windows = windows_for(rate)
     runs = []
     summary = []
@@ -175,13 +184,13 @@ def compare_rate(root, rate):
 
     def summarize(mix, results):
         for strategy, selected in plans.items():
-            for row in report(results, selected, windows, None, "include", FAMILIES):
+            for row in report(results, selected, windows, None, "include", families):
                 summary.append(dict(service_pps=rate, mix=mix, strategy=strategy, **row))
 
     for mix in MIXES:
         tested = []
         log = defaultdict(list)
-        for seed in TEST_SEEDS:
+        for seed in seeds:
             run = folder / mix / f"test-{seed}"
             tested.extend(
                 score_run(run, cfg, rate, seed, policies, windows, deployed=deployed, details=log)
@@ -192,9 +201,10 @@ def compare_rate(root, rate):
         runs.extend(tested)
     pooled = list(seed_means(runs))
     summarize("pooled", pooled)
+    output.mkdir(parents=True, exist_ok=True)
     for name, rows in details.items():
-        write_csv(folder / f"{name}.csv", rows)
-    return summary, pooled, plans
+        write_csv(output / f"{name}.csv", rows)
+    return summary, pooled
 
 
 def parameter_cost(runs, plans, rate):

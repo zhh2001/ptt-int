@@ -16,6 +16,29 @@ class Policy(NamedTuple):
         return "-".join(map(str, (self.name, *self.args)))
 
 
+def rate_threshold(depth, rule, event, reference_us, local_us):
+    """Use the inverse epoch ratio to convert reference depths to local packet counts."""
+    if rule == "delay":
+        depth = depth * reference_us // local_us
+    elif rule == "margin":
+        depth = event - (event - depth) * reference_us // local_us
+    elif rule != "depth":
+        raise ValueError(f"unknown threshold rule {rule}")
+    return min(event, max(1, depth))
+
+
+def level_policy(policy, cfg, port):
+    """Resolve the rate-aware trigger once per port, before packet replay."""
+    watch, burst, quiet, rise, fall, w_rule, b_rule = policy.args
+    local = cfg["port_epoch"]
+    if port == (local["switch_id"], local["egress_port"]):
+        event = cfg["queue"]["event_threshold_packets"]
+        reference = cfg["predictor"]["epoch_us"]
+        watch = rate_threshold(watch, w_rule, event, reference, local["epoch_us"])
+        burst = rate_threshold(burst, b_rule, event, reference, local["epoch_us"])
+    return Policy("levelgated", (watch, burst, quiet, rise, fall))
+
+
 def online_policy(cfg):
     p = cfg["predictor"]
     horizons = (p["near_horizon"], p["far_horizon"])
@@ -62,6 +85,8 @@ class Sampler:
     """One sampler per switch egress. The comparison workload fits two records."""
 
     def __init__(self, policy, cfg, *, port=None):
+        if policy.name == "ratelevel":
+            policy = level_policy(policy, cfg, port)
         self.policy = policy
         # A trace captured with change sampling can also replay the original masks.
         self.cfg = cfg.copy()
