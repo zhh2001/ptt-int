@@ -66,6 +66,9 @@ class Port:
             if self.report_code is None:
                 self.report_code = 0
             limit = (change["quiet_packets"], change["watch_packets"], 1)[self.state]
+            if (self.state == 0 and change.get("watch_at_release")
+                    and q >= cfg["queue"]["release_threshold_packets"]):
+                limit = change["watch_packets"]
             if not self.report_code:
                 emit, reason = True, 5
             else:

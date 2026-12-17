@@ -36,7 +36,8 @@ def level_policy(policy, cfg, port):
         reference = cfg["predictor"]["epoch_us"]
         watch = rate_threshold(watch, w_rule, event, reference, local["epoch_us"])
         burst = rate_threshold(burst, b_rule, event, reference, local["epoch_us"])
-    return Policy("levelgated", (watch, burst, quiet, rise, fall))
+    name = "levelfloor" if policy.name == "ratefloor" else "levelgated"
+    return Policy(name, (watch, burst, quiet, rise, fall))
 
 
 def online_policy(cfg):
@@ -46,7 +47,8 @@ def online_policy(cfg):
         c = cfg["change"]
         args = (*horizons, c["quiet_packets"], c["watch_packets"])
         if "low_fall_packets" in c:
-            return Policy("gated", (*args, c["low_fall_packets"]))
+            name = "floor" if c.get("watch_at_release") else "gated"
+            return Policy(name, (*args, c["low_fall_packets"]))
         if "fall_packets" in c:
             return Policy("asym", (*args, c["fall_packets"]))
         return Policy("adaptive", args)
@@ -85,7 +87,7 @@ class Sampler:
     """One sampler per switch egress. The comparison workload fits two records."""
 
     def __init__(self, policy, cfg, *, port=None):
-        if policy.name == "ratelevel":
+        if policy.name in ("ratelevel", "ratefloor"):
             policy = level_policy(policy, cfg, port)
         self.policy = policy
         # A trace captured with change sampling can also replay the original masks.
@@ -105,12 +107,14 @@ class Sampler:
             "levelasym",
             "gated",
             "levelgated",
+            "floor",
+            "levelfloor",
             "binaryasym",
             "earlyasym",
         )
         if self.uses_fsm:
             a, b, *limits = policy.args
-            if policy.name in ("fixed", "level", "levelasym", "levelgated"):
+            if policy.name in ("fixed", "level", "levelasym", "levelgated", "levelfloor"):
                 self.fixed = (a, b)
             else:
                 self.cfg["predictor"] = dict(cfg["predictor"], near_horizon=a, far_horizon=b)
@@ -119,10 +123,12 @@ class Sampler:
                 if len(limits) == 3:
                     key = (
                         "low_fall_packets"
-                        if policy.name in ("gated", "levelgated")
+                        if policy.name in ("gated", "levelgated", "floor", "levelfloor")
                         else "fall_packets"
                     )
                     self.cfg["change"][key] = limits[2]
+                    if policy.name in ("floor", "levelfloor"):
+                        self.cfg["change"]["watch_at_release"] = True
 
         # A port-specific horizon overrides only the requested egress of the base policy.
         if port is not None:

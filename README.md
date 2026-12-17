@@ -358,6 +358,27 @@ A separate sensitivity analysis (`calibrated`) uses only link costs from seeds 1
 - `shapes/comparison.csv` reports full runs. `shapes/cells.csv` breaks down results by offered growth and reversal count. Cell costs include all episodes of that shape. MAE averages crossings within a run. Rates receive equal weight within a seed. Differences subtract predictive results from depth-based results. The 95% bootstrap intervals resample complete seed pairs 5,000 times with configuration probabilities held fixed.
 - `shapes/contrasts.csv` measures changes in the paired gap as one factor varies, averaging over the other factor. The [plots](analysis/plot_shapes.py) show the transfer comparison, sensitivity to the 10, 25, and 50 ms windows, and both sets of shape-specific gaps in PDF and PNG.
 
+### Keep WATCH precision at high queue depths
+
+The [floor experiment](experiments/floor.py) enables `change.watch_at_release: true` alongside `low_fall_packets`. On every eligible dequeue at or above the release threshold, QUIET uses the WATCH change limit for both rises and falls. With the experiment's two-packet WATCH limit and successful delivery of every selected record, the most recently reported depth differs from the current depth by at most one packet in this region. BURST still reports every change. The rule leaves the state, recovery count, packet format, and register layout unchanged. Omitting the flag preserves the original sampler.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.floor build/shapes-RUN_ID --workers 9
+.venv/bin/python -m analysis.floor_results build/floor-RUN_ID --previous build/budgets-RUN_ID build/rate-control-RUN_ID
+python3 -m analysis.plot_floor build/floor-RUN_ID
+```
+
+[Selection](analysis/floor.py) uses the nine controlled runs with seeds 161 through 163 for both MAE and cost. At each rate, both the original and modified predictors have 40 candidates. Both rate-aware depth controls have 6,408 candidates. The experiment freezes the following whole-run probabilities in `plans.csv` before collecting new test data.
+
+- `cap-0.8`, `cap-0.9`, and `cap-1.0` minimize expected 50 ms MAE on each family's lower convex envelope subject to the indicated percentage cap. A family can leave budget unused when its lowest-error point costs less than the cap. The 1% cap is primary.
+- `common` uses the largest cost on all four efficient frontiers at each rate. The 0.8% cap also yields an exact four-way tuning cost match on these traces.
+- The [analysis](analysis/floor_results.py) adds a `toggle` comparison. It turns off the floor while retaining each enhanced sampler's parameters and probabilities from the 1% plan.
+
+Seeds 171 through 178 use all nine queue shapes in each run. The modified predictor runs online at the lower endpoint of its 1% plan, which has a single endpoint at each rate in this experiment. Replay checks its receiver records and link bytes. Other results are expectations over full-run replays. The optional `--previous` paths evaluate transfer to the earlier mixed workloads and supply the transfer plot. Test costs can differ from tuning costs.
+
+Each dataset contains per-seed scores in `seeds.csv`, means in `means.csv`, and first-minus-second differences with 95% paired bootstrap intervals in `differences.csv`. The analysis resamples complete seeds 5,000 times and weights rates equally within a seed. The time contributions (`first25`, `next15`, `last10`) and depth contributions (`low`, `high`) each sum to 50 ms MAE using the full window denominator. The 10 and 25 ms MAEs use their own denominators. Each rate directory contains per-configuration results, with event and episode details for the confirmation runs. The [plots](analysis/plot_floor.py) export the rate comparison, time contributions, and mixed workload transfer as PDF and PNG.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

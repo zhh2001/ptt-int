@@ -30,10 +30,12 @@ def candidates(cfg):
 def sampler_config(cfg, rate, policy):
     """Preserve the nominal far span at the reference rate as a lower bound."""
     local = normalized_config(cfg, rate)
-    if policy.name == "gated":
+    if policy.name in ("gated", "floor"):
         near, far, quiet, watch, fall = policy.args
         local["predictor"] = dict(cfg["predictor"], near_horizon=near, far_horizon=far)
         local["change"] = {"quiet_packets": quiet, "watch_packets": watch, "low_fall_packets": fall}
+        if policy.name == "floor":
+            local["change"]["watch_at_release"] = True
         local["port_epoch"].update(near_horizon=near, far_horizon=far * max(1, rate // SERVICE_PPS))
     return local
 

@@ -30,6 +30,8 @@ def parameters(cfg):
         if isinstance(cfg["change"], dict):
             if "low_fall_packets" in cfg["change"]:
                 fields.add("low_fall_packets")
+                if "watch_at_release" in cfg["change"]:
+                    fields.add("watch_at_release")
             elif "fall_packets" in cfg["change"]:
                 fields.add("fall_packets")
         schema = dict(SCHEMA, change=fields)
@@ -44,7 +46,9 @@ def parameters(cfg):
         values = cfg[section]
         if not isinstance(values, dict) or set(values) != keys:
             raise ValueError(f"{section}: expected keys {sorted(keys)}")
-        if any(type(value) is not int for value in values.values()):
+        if "watch_at_release" in values and type(values["watch_at_release"]) is not bool:
+            raise ValueError("watch_at_release must be a boolean")
+        if any(type(value) is not int for key, value in values.items() if key != "watch_at_release"):
             raise ValueError(f"{section}: parameters must be integers")
     q, p, f, s, t, pkt = (cfg[k] for k in SCHEMA)
     if not 0 <= q["release_threshold_packets"] < q["event_threshold_packets"] <= q["capacity_packets"] <= 0x7FFFF:
@@ -70,6 +74,8 @@ def parameters(cfg):
         if not 1 <= watch <= quiet <= q["capacity_packets"]:
             raise ValueError("require 1 <= WATCH change <= QUIET change <= capacity")
         extra = {"CHANGE_QUIET": quiet, "CHANGE_WATCH": watch}
+        if cfg["change"].get("watch_at_release"):
+            extra["CHANGE_WATCH_AT_RELEASE"] = 1
         for key, macro in (("fall_packets", "CHANGE_FALL"), ("low_fall_packets", "CHANGE_LOW_FALL")):
             if key in cfg["change"]:
                 fall = cfg["change"][key]

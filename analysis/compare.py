@@ -167,6 +167,10 @@ def evaluate(
                 sample_states = [
                     run.states[p.port_seq - 1] for p, _ in window if p.sample is not None
                 ]
+                high_errors = [
+                    err for p, err in window
+                    if p.qdepth >= cfg["queue"]["release_threshold_packets"] and err is not None
+                ]
                 details["events"].append(
                     dict(
                         seed=seed,
@@ -185,6 +189,9 @@ def evaluate(
                         watch_samples=sample_states.count(1),
                         burst_samples=sample_states.count(2),
                         absolute_error_sum=sum(err for _, err in window if err is not None),
+                        high_depth_points=len(high_errors),
+                        high_depth_error_sum=sum(high_errors),
+                        high_depth_max_error=max(high_errors, default=None),
                         error_before_elevated_sample=before,
                         **drawdown(window),
                         **metrics._asdict(),

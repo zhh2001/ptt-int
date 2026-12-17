@@ -136,6 +136,12 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 report_code_reg.read(report_code, port);
                 limit = state == STATE_BURST ? (bit<20>)1 :
                         (state == STATE_WATCH ? (bit<20>)CHANGE_WATCH : (bit<20>)CHANGE_QUIET);
+#ifdef CHANGE_WATCH_AT_RELEASE
+                // Apply the WATCH limit between epochs without changing the reported state.
+                if (state == STATE_QUIET && q32 >= Q_RELEASE) {
+                    limit = CHANGE_WATCH;
+                }
+#endif
                 if (report_code == 0) {
                     emit = true;
                     reason = REASON_INITIAL;

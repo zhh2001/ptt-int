@@ -335,6 +335,33 @@ class ConformanceTests(unittest.TestCase):
                 finally:
                     self.sw, self.cfg = old_sw, old_cfg
 
+    def test_quiet_watch_floor_between_epochs(self):
+        cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
+        cfg["change"] = {"quiet_packets": 8, "watch_packets": 2,
+                         "low_fall_packets": 8, "watch_at_release": True}
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "floor.yaml"
+            config.write_text(yaml.safe_dump(cfg))
+            old_sw, old_cfg = self.sw, self.cfg
+            with Switch(compile_adapter(d, config)) as sw:
+                self.sw, self.cfg = sw, cfg
+                try:
+                    self.step(62, 0)
+                    self.assertFalse(self.step(63, 1)[0])
+                    self.assertEqual(self.step(64, 2)[:2], (True, 6))
+                    self.assertFalse(self.step(65, 3)[0])
+                    full = [PTTHop() for _ in range(8)]
+                    self.assertFalse(self.step(66, 4, hops=full)[0])
+                    self.assertEqual(self.step(66, 5)[:2], (True, 6))
+                    self.assertEqual(self.step(64, 6)[:2], (True, 7))
+                    self.assertFalse(self.step(62, 7)[0])
+                    self.assertEqual(self.model.state, 0)
+                    self.step(96, 5000)
+                    self.assertEqual(self.model.state, 2)
+                    self.assertEqual(self.step(95, 5001)[:2], (True, 7))
+                finally:
+                    self.sw, self.cfg = old_sw, old_cfg
+
     def test_port_epoch_and_gap_reset_boundaries(self):
         cfg = dict(self.cfg, port_epoch={"switch_id": 1, "egress_port": 2, "epoch_us": 2500})
         with tempfile.TemporaryDirectory() as d:
