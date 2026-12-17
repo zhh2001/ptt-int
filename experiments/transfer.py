@@ -63,9 +63,9 @@ class MixedTraffic(Traffic):
             )
 
 
-def schedule():
-    for seed in TEST_SEEDS:
-        cells = [(rate, mix) for rate in RATES for mix in MIXES]
+def schedule(seeds=TEST_SEEDS, mixes=MIXES):
+    for seed in seeds:
+        cells = [(rate, mix) for rate in RATES for mix in mixes]
         random.Random(f"order-{seed}").shuffle(cells)
         for rate, mix in cells:
             yield {"seed": seed, "rate": rate, "mix": mix}
@@ -88,16 +88,17 @@ def prepare(source, root):
     )
 
 
-def collect_runs(root, cells=None):
-    cfg = yaml.safe_load((root / "config.yaml").read_text())
+def collect_runs(root, cells=None, *, per_rate=False):
     for cell in schedule() if cells is None else cells:
         rate, mix, seed = cell["rate"], cell["mix"], cell["seed"]
+        build = root / str(rate) if per_rate else root
+        cfg = yaml.safe_load((build / "config.yaml").read_text())
         directory = root / str(rate) / mix / f"test-{seed}"
         traffic = MixedTraffic(mix, seed, rate)
         for attempt in range(2):
             print(directory, flush=True)
             try:
-                collect(directory, cfg, seed, root / "pipeline", traffic=traffic, service_pps=rate)
+                collect(directory, cfg, seed, build / "pipeline", traffic=traffic, service_pps=rate)
                 break
             except subprocess.TimeoutExpired as exc:
                 if attempt or "tcpdump" not in exc.cmd:

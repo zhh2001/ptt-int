@@ -121,14 +121,15 @@ def drawdown(window):
     return {"max_drawdown": largest, "below_peak_points": below, "below_peak_error_sum": errors}
 
 
-def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None):
+def evaluate(directory, seed, policies, cfg, windows, same_us, *, details=None, deployed_cfg=None):
     trace = load_trace(directory)
     with (directory / "trains.csv").open(newline="") as stream:
         trains = list(csv.DictReader(stream))
     labels = [t["kind"] for t in trains for _ in range(int(t["count"]))]
     if len(labels) != len(trace.bottleneck):
         raise ValueError(f"{directory}: train sizes do not match trace")
-    default = online_policy(cfg)
+    # Counterfactual settings share the trace but can change the deployed policy's records.
+    default = online_policy(cfg) if deployed_cfg is None or cfg == deployed_cfg else None
     for policy in policies:
         run = replay(trace, policy, cfg, verify=policy == default)
         by_window = defaultdict(list)

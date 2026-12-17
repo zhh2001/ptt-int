@@ -48,7 +48,15 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
             bit<1> inserted = 0;
             bit<8> ptt_bytes = 0;
 #endif
+            bit<48> epoch_us = EPOCH_US;
+            bit<48> gap_reset_us = GAP_RESET_US;
             switch_id_reg.read(switch_id, 0);
+#ifdef PORT_EPOCH_US
+            if (switch_id == PORT_EPOCH_SWITCH && eport == PORT_EPOCH_PORT) {
+                epoch_us = PORT_EPOCH_US;
+                gap_reset_us = PORT_GAP_RESET_US;
+            }
+#endif
 
             // Serialize the per-port read/modify/write transaction.
             @atomic {
@@ -72,13 +80,13 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 }
                 // Modular subtraction also works across the 48-bit clock wrap.
                 elapsed = now - last_epoch;
-                if (elapsed >= EPOCH_US) {
+                if (elapsed >= epoch_us) {
                     if (elapsed >= IDLE_RESET_US && q32 < Q_RELEASE) {
                         trend = 0;
                         recovery = 0;
                         state = STATE_QUIET;
                         prev_q = q32;
-                    } else if (elapsed > GAP_RESET_US) {
+                    } else if (elapsed > gap_reset_us) {
                         // retain state AND recovery.
                         trend = 0;
                         prev_q = q32;

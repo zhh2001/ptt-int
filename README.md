@@ -231,6 +231,33 @@ The [analysis](analysis/transfer.py) replays all families selected under the ori
 - `scaled.csv` selects 100, 50, and 25 ms at 500, 1,000, and 2,000 packets/s, respectively. These windows cover the nominal service time of 50 packets. `exposure.csv` records the actual dequeue count in each window and the run's median spacing between consecutive dequeues with positive queue depth.
 - `transfer.pdf` and `transfer.png` compare both window definitions and link overhead at the original 1% cap. `tradeoff.pdf` and `tradeoff.png` show the frozen budget sweep at each rate.
 
+### Scale the update interval at the bottleneck
+
+The [epoch experiment](experiments/epochs.py) sets the minimum interval between updates to the nominal service time of five packets. The optional `port_epoch` section selects one switch and egress port at compile time. For example, the 500 packets/s configuration adds the following fields.
+
+```yaml
+port_epoch:
+  switch_id: 2
+  egress_port: 2
+  epoch_us: 10000
+```
+
+At 500, 1,000, and 2,000 packets/s, the bottleneck uses 10, 5, and 2.5 ms, respectively. A gap longer than four local intervals clears the trend. The upstream switch keeps its 5 ms interval. Idle reset and maximum silence remain at 100 ms. The predictive and static triggers share the same update schedule.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.epochs build/transfer-RUN_ID
+.venv/bin/python -m analysis.epochs build/transfer-RUN_ID build/epochs-RUN_ID
+python3 -m analysis.plot_epochs build/epochs-RUN_ID
+```
+
+The [analysis](analysis/epochs.py) pairs both intervals on each measured trace and reuses the depth-dependent policies selected at all seven source budgets. The transfer set contains the three original mixes on seeds 91 through 98. The confirmation set uses balanced traffic on seeds 101 through 108 with the scaled 1% predictive configuration deployed. Each set checks the deployed sampler against the received records and measured link bytes. The two sets have separate estimates.
+
+- `comparison.csv` reports achieved cost and static minus predictive MAE at each interval. The primary window remains 50 ms. The 10 and 25 ms windows and the service time of 50 packets use the same frozen settings.
+- `effects.csv` gives fixed minus scaled MAE and overhead in percentage points for each distinct policy. Positive differences indicate lower error or cost with scaling. Both comparisons resample paired seeds for the MAE intervals.
+- `heldout.csv` contains per-seed results. Each rate directory includes `events.csv` and `trains.csv` for the two 1% selections. In `segments.csv`, the absolute errors from the first and last 25 ms each use the full event's covered point count as the denominator. The two contributions sum to the 50 ms MAE.
+- The [plots](analysis/plot_epochs.py) show the two intervals at the 1% tuning cap (`epochs`) and the cost and error of all frozen selections with scaled intervals (`scaled-cost`). Both use the primary window and export PDF and PNG files.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

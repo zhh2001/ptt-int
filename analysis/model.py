@@ -4,6 +4,13 @@ from dataclasses import dataclass, asdict
 CLOCK_MASK = (1 << 48) - 1
 
 
+def port_config(cfg, switch_id, egress_port):
+    override = cfg.get("port_epoch")
+    if override and (switch_id, egress_port) == (override["switch_id"], override["egress_port"]):
+        return dict(cfg, predictor=dict(cfg["predictor"], epoch_us=override["epoch_us"]))
+    return cfg
+
+
 @dataclass
 class Port:
     prev_q: int = 0

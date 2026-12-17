@@ -25,6 +25,8 @@ def parameters(cfg):
             elif "fall_packets" in cfg["change"]:
                 fields.add("fall_packets")
         schema = dict(SCHEMA, change=fields)
+    if isinstance(cfg, dict) and "port_epoch" in cfg:
+        schema = dict(schema, port_epoch={"switch_id", "egress_port", "epoch_us"})
     if not isinstance(cfg, dict) or set(cfg) != set(schema):
         raise ValueError("configuration sections must match the default schema")
     for section, keys in schema.items():
@@ -65,6 +67,16 @@ def parameters(cfg):
                 if not quiet <= fall <= q["capacity_packets"]:
                     raise ValueError("require QUIET change <= falling change <= capacity")
                 extra[macro] = fall
+    if "port_epoch" in cfg:
+        override = cfg["port_epoch"]
+        interval = override["epoch_us"]
+        port_gap = interval * f["gap_reset_multiple"]
+        if not 0 <= override["switch_id"] < (1 << 12) or not 0 <= override["egress_port"] < 511:
+            raise ValueError("port_epoch requires a 12-bit switch ID and an egress port in [0, 510]")
+        if not 0 < interval < port_gap < f["idle_reset_us"]:
+            raise ValueError("port_epoch requires 0 < epoch < gap < idle")
+        extra.update(PORT_EPOCH_SWITCH=override["switch_id"], PORT_EPOCH_PORT=override["egress_port"],
+                     PORT_EPOCH_US=interval, PORT_GAP_RESET_US=port_gap)
     return {
         **extra,
         "Q_CAP": q["capacity_packets"], "Q_EVENT": q["event_threshold_packets"],

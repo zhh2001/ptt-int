@@ -3,7 +3,7 @@
 import csv
 from typing import NamedTuple
 
-from analysis.model import CLOCK_MASK, Port
+from analysis.model import CLOCK_MASK, Port, port_config
 from analysis.reconstruction import Dequeue, read_t1
 
 
@@ -169,7 +169,8 @@ class Replay(NamedTuple):
 def replay(trace, policy, cfg, *, verify=False):
     if cfg["packet"]["max_hops"] < 2:
         raise ValueError("T1 comparison requires space for both hops")
-    first, second = Sampler(policy, cfg), Sampler(policy, cfg)
+    first = Sampler(policy, port_config(cfg, 1, 2))
+    second = Sampler(policy, port_config(cfg, 2, 2))
     points, extra, states = [], [], []
     for a, b in zip(trace.upstream, trace.bottleneck, strict=True):
         upstream = first.step(a)

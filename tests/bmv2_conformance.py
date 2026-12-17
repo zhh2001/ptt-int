@@ -14,7 +14,7 @@ from collector.ptt_headers import PTTShim, PTTHop, decode_ptt
 from control.generate_p4_params import ROOT, generate
 from experiments.queue_trace import read_queue_log
 from bmv2_runtime import Switch
-from analysis.model import Port, CLOCK_MASK
+from analysis.model import Port, CLOCK_MASK, port_config
 
 MACS = dict(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
 
@@ -60,7 +60,7 @@ class ConformanceTests(unittest.TestCase):
     def step(self, q, now, model=None, port=1, hops=None, payload=b"PTT payload"*10):
         model = model or self.model
         can_insert = hops is None or len(hops) < self.cfg["packet"]["max_hops"]
-        emit, reason, far = model.step(q, now, self.cfg, can_insert)
+        emit, reason, far = model.step(q, now, port_config(self.cfg, 1, port), can_insert)
         source = packet(q, now, payload=payload, hops=hops)
         self.sw.forward(port)
         eport, raw = self.sw.exchange(source)
@@ -332,6 +332,29 @@ class ConformanceTests(unittest.TestCase):
                     self.assertEqual(self.step(57, 5008)[:2], (True, 6))
                     self.assertEqual(self.model.state, 2)
                     self.assertEqual(self.step(57, 105008)[:2], (True, 4))
+                finally:
+                    self.sw, self.cfg = old_sw, old_cfg
+
+    def test_port_epoch_and_gap_reset_boundaries(self):
+        cfg = dict(self.cfg, port_epoch={"switch_id": 1, "egress_port": 2, "epoch_us": 2500})
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "port.yaml"
+            config.write_text(yaml.safe_dump(cfg))
+            old_sw, old_cfg = self.sw, self.cfg
+            with Switch(compile_adapter(d, config)) as sw:
+                self.sw, self.cfg = sw, cfg
+                try:
+                    other = Port()
+                    for q, now in [(0, 0), (12, 2499), (24, 2500)]:
+                        self.step(q, now)
+                        self.step(q, now, model=other, port=2)
+                    self.assertEqual((self.model.last_epoch, other.last_epoch), (0, 2500))
+                    self.step(30, 12500, model=other, port=2)
+                    self.assertGreater(other.trend_q8, 0)
+                    self.step(40, 22501, model=other, port=2)
+                    self.assertEqual(other.trend_q8, 0)
+                    self.step(30, 12500)
+                    self.assertGreater(self.model.trend_q8, 0)
                 finally:
                     self.sw, self.cfg = old_sw, old_cfg
 
