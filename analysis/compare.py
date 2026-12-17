@@ -281,6 +281,11 @@ def paired_interval(rows, reference):
     """Percentile interval for baseline minus PTT, resampling whole seed pairs."""
     base = {r.seed: r.mae for r in reference if r.mae is not None}
     diffs = [r.mae - base[r.seed] for r in rows if r.mae is not None and r.seed in base]
+    return bootstrap_interval(diffs)
+
+
+def bootstrap_interval(diffs):
+    """Resample one paired difference per independent seed."""
     if len(diffs) < 2:
         return len(diffs), mean(diffs), None, None
     rng = random.Random(2027)

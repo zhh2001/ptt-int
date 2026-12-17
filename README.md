@@ -330,6 +330,34 @@ The [analysis](analysis/rate_control.py) reuses the tuning traces and fixed-dept
 
 The `replay` directory reports the prior test seeds 131 through 138. The `confirmation` directory reports new seeds 141 through 148. Each covers all nine rate and mix combinations per seed. The shared 1% predictive configuration runs online. The depth controls replay on the same queue traces. Each directory includes `comparison.csv` (control minus predictive MAE), `control-gain.csv` (fixed minus rate-aware MAE and overhead under the nominal cap), and `heldout.csv` (per-seed results). The rate directories contain per-event and per-train data for both 1% comparisons. The [plots](analysis/plot_rate_control.py) export the 1% comparison, paired error differences across budgets, and differences in error and overhead by workload mix as PDF and PNG.
 
+### Match expected costs and vary the queue shape
+
+The [shape experiment](experiments/shapes.py) varies the final growth rate independently of the preceding reversals. It uses the two completed experiments above for selection and the same three bottleneck rates.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.shapes build/budgets-RUN_ID build/rate-control-RUN_ID
+.venv/bin/python -m analysis.shapes build/shapes-RUN_ID --previous build/budgets-RUN_ID build/rate-control-RUN_ID
+python3 -m analysis.plot_shapes build/shapes-RUN_ID
+```
+
+Each of eight test seeds (151 through 158) produces one run per rate. A run shuffles 27 episodes. Each of the nine shapes has two high targets (106, 108, or 110 packets) and one low target (86 or 88). A seed pairs the targets, packet order, and relative arrival times across rates. Actual dequeues determine crossings.
+
+1. Build a nominal 72-packet backlog over 144 service intervals.
+2. Hold the offered load at the service rate, drain and refill 12 packets once, or drain and refill 4 packets three times. Each pattern lasts 48 intervals. The two reversal patterns have the same total drawdown and different excursion depths.
+3. Add a net 0.5, 1, or 2 packets per service interval until the target. Leave 260 intervals of background traffic before the next episode.
+
+The [selection code](analysis/frontier.py) saves the following comparisons before the test runs. A randomized plan selects one configuration for an entire run. The [analysis](analysis/shapes.py) replays each endpoint on the full trace and averages outcomes using the selection probabilities. Expected cost can differ from an individual run's cost.
+
+- `shared` keeps the cross-rate 1% selections. The shared predictor runs online and its reports and link bytes are checked against replay.
+- `matched` uses each family's lower convex envelope of mean 50 ms MAE versus overhead on the original tuning seeds at each rate. Neighboring vertices bracket 0.8%, 0.9%, and 1% expected overhead. The 1% target is primary. The optional `--previous` argument also evaluates both comparisons on the two earlier mixed workloads and supplies the inputs to the transfer plot.
+
+A separate sensitivity analysis (`calibrated`) uses only link costs from seeds 161 through 163. At each rate, it takes the midpoint of the overlap between the two families' cost ranges on these seeds. Each family interpolates between the neighboring costs of its original matched endpoints. The target varies by rate and appears in `calibration.csv`. The two earlier comparisons keep their original weights.
+
+- `frontier.csv` and `plans.csv` record tuning vertices and frozen probabilities. Each rate directory under `shapes` contains per-policy results, train and event records, and observed queue shapes. Cumulative departures plus queue depth estimate phase boundaries. Observed final growth measures depth change per departure from the start of the final phase through the first crossing.
+- `shapes/comparison.csv` reports full runs. `shapes/cells.csv` breaks down results by offered growth and reversal count. Cell costs include all episodes of that shape. MAE averages crossings within a run. Rates receive equal weight within a seed. Differences subtract predictive results from depth-based results. The 95% bootstrap intervals resample complete seed pairs 5,000 times with configuration probabilities held fixed.
+- `shapes/contrasts.csv` measures changes in the paired gap as one factor varies, averaging over the other factor. The [plots](analysis/plot_shapes.py) show the transfer comparison, sensitivity to the 10, 25, and 50 ms windows, and both sets of shape-specific gaps in PDF and PNG.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
