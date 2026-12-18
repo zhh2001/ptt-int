@@ -71,16 +71,19 @@ def arrivals(kind, seed, slot, total):
 
 class FanInTraffic(Traffic):
     flow_count = FLOWS + 1
+    kinds = KINDS
+    low_total = 168
+    schedule = staticmethod(arrivals)
 
     def __init__(self, seed, rate):
         rng = random.Random(seed)
-        totals = [rng.choice((188, 192)) for _ in range(4)] + [168, 168]
-        order = [(k, i) for k in KINDS for i in range(len(totals))]
+        totals = [rng.choice((188, 192)) for _ in range(4)] + [self.low_total] * 2
+        order = [(k, i) for k in self.kinds for i in range(len(totals))]
         rng.shuffle(order)
         self.arrivals, self.trains = [], []
         for n, (kind, slot) in enumerate(order):
             total = totals[slot]
-            offsets = arrivals(kind, seed, slot, total)
+            offsets = self.schedule(kind, seed, slot, total)
             target = total + ACTIVE // 4 - ACTIVE
             self.trains.append(
                 Episode(kind, len(self.arrivals) + 1, len(offsets), slot, target, rate, total)

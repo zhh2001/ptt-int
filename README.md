@@ -491,6 +491,31 @@ Both sets of probabilities in `plans.csv` are frozen before replay. The analysis
 
 In `penalties.csv`, a row with an empty `second` field subtracts the same family's local result from its transferred or calibrated result. Rows with two families subtract the predictive penalty from the depth penalty under the same floor setting. Positive MAE differences in these rows indicate a smaller transfer penalty for prediction. The 95% intervals use 5,000 paired bootstrap draws over eight complete test seeds per target. Each draw preserves all service rates and patterns and reselects the worst pattern for each plan and family. The [plots](analysis/plot_bidirectional.py) show absolute performance, direct transfer penalties, and penalties after cost calibration.
 
+### Transfer to randomly timed UDP batches
+
+The [batch experiment](experiments/batches.py) takes the completed bidirectional analysis directory. It averages the two source workloads' tuning MAE and overhead for each candidate at each rate. It freezes the resulting 1% mixtures and single configurations in `source/plans.csv` before collecting batched traffic. The original predictor's single configuration runs online.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.batches build/bidirectional-RUN_ID --workers 9
+.venv/bin/python -m analysis.batches build/batches-RUN_ID
+python3 -m analysis.plot_bidirectional build/batches-RUN_ID --batches
+```
+
+Each episode has eight foreground UDP flows and one background flow. Each foreground flow divides 112 service intervals among batches in proportion to their packet counts. Each batch starts at an independent uniform time within its interval and sends its packets back to back. The maximum batch size is 2, 4, or 8 packets. The last batch carries the remaining packets.
+
+Each run interleaves six episodes per batch size. The four high slots have 188 or 192 foreground packets and the two low slots have 160. For each slot, all three batch sizes share per-flow packet counts and background arrivals. The background flow sends one packet at a random time in every four service intervals throughout the active period and 260 drain intervals. Actual dequeues determine threshold crossings.
+
+The [selection and analysis code](analysis/batches.py) uses nine target tuning runs from seeds 241 through 243. It freezes `plans.csv` before testing seeds 251 through 258 at all three rates.
+
+| Deployment | Whole-run mixture | Single configuration |
+|---|---|---|
+| Direct | Keep the source vertices and probabilities. | Keep the lowest-error source candidate under the 1% source cap. |
+| Cost only | Mix adjacent target costs among source frontier vertices. | Minimize source MAE over the full grid subject to a 1% target cost cap. |
+| Retuned | Mix adjacent vertices on the full target frontier. | Minimize target MAE over the full grid under the same target cap. |
+
+The last two mixtures use the shared feasible target closest to 1% at each rate. Their means weight complete replays by selection probability. A single configuration can leave budget unused. Each test trace is replayed once per distinct candidate, with receiver records and link bytes checked for the online predictor. The `mixture` and `single` directories report test overhead, mean and worst-pattern 50 ms MAE, and paired changes relative to retuning within that deployment mode. The analysis uses the same seed bootstrap and event windows as the bidirectional experiment.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

@@ -233,9 +233,8 @@ def analyze(root):
     evaluate_plans(root, cfg, plans, SEEDS, FLOOR_PAIRS)
 
 
-def evaluate_plans(
-    root, cfg, plans, seeds, pairs, *, kinds=tuple(PATTERNS), reference=REFERENCE, source=None
-):
+def score_plans(root, cfg, plans, seeds, kinds, source=None):
+    """Replay each distinct policy once per trace, including shared plan endpoints."""
     with ProcessPoolExecutor(len(RATES)) as pool:
         jobs = [
             pool.submit(collect, root, rate, cfg, plans[rate], seeds, kinds, source)
@@ -243,11 +242,22 @@ def evaluate_plans(
         ]
         rows = [r for job in jobs for r in job.result()]
     rows += list(pooled(rows))
+    return rows
+
+
+def write_tables(root, rows, seeds, pairs, kinds, reference=None):
     write_csv(root / "seeds.csv", rows)
     for name, records in summarize(
         rows, seeds=seeds, pairs=pairs, kinds=kinds, reference=reference
     ).items():
         write_csv(root / f"{name}.csv", records)
+
+
+def evaluate_plans(
+    root, cfg, plans, seeds, pairs, *, kinds=tuple(PATTERNS), reference=REFERENCE, source=None
+):
+    rows = score_plans(root, cfg, plans, seeds, kinds, source)
+    write_tables(root, rows, seeds, pairs, kinds, reference)
     return rows
 
 
