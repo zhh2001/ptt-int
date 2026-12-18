@@ -206,6 +206,11 @@ def replay(trace, policy, cfg, *, verify=False):
         raise ValueError("T1 comparison requires space for both hops")
     first = Sampler(policy, cfg, port=(1, 2))
     second = Sampler(policy, cfg, port=(2, 2))
+    return replay_samplers(trace, first, second, verify=verify)
+
+
+def replay_samplers(trace, first, second, *, verify=False):
+    """Run two configured egress samplers on the same ordered packet stream."""
     points, extra, states = [], [], []
     for a, b in zip(trace.upstream, trace.bottleneck, strict=True):
         upstream = first.step(a)

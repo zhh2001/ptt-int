@@ -47,11 +47,11 @@ class Port:
                 near = q + p["near_horizon"] * self.trend_q8 // 256
                 far = q + p["far_horizon"] * self.trend_q8 // 256
                 threshold = cfg["queue"]["event_threshold_packets"]
-                if fixed is None:
-                    target = 2 if q >= threshold or near >= threshold else (1 if far >= threshold else 0)
-                else:
-                    watch, burst = fixed
-                    target = 2 if q >= burst else (1 if q >= watch else 0)
+                # Each trigger can use its projection or a configured depth in replay.
+                watch, burst = fixed if fixed is not None else (None, None)
+                enter_burst = (q >= threshold or near >= threshold) if burst is None else q >= burst
+                enter_watch = far >= threshold if watch is None else q >= watch
+                target = 2 if enter_burst else (1 if enter_watch else 0)
                 if target >= self.state:
                     self.state, self.recovery_count = target, 0
                 else:

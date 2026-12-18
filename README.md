@@ -516,6 +516,23 @@ The [selection and analysis code](analysis/batches.py) uses nine target tuning r
 
 The last two mixtures use the shared feasible target closest to 1% at each rate. Their means weight complete replays by selection probability. A single configuration can leave budget unused. Each test trace is replayed once per distinct candidate, with receiver records and link bytes checked for the online predictor. The `mixture` and `single` directories report test overhead, mean and worst-pattern 50 ms MAE, and paired changes relative to retuning within that deployment mode. The analysis uses the same seed bootstrap and event windows as the bidirectional experiment.
 
+### Explain byte allocation and pre-crossing errors
+
+The [diagnostic replay](analysis/diagnosis.py) reads a completed batch experiment. It uses the existing 24 test traces and frozen plans for the original predictor and rate-aware depth control without the high-depth floor. The primary comparison uses cost-only calibration. Output goes to a separate build directory.
+
+```sh
+.venv/bin/python -m analysis.diagnosis build/batches-RUN_ID
+python3 -m analysis.plot_diagnosis build/diagnosis-RUN_ID
+```
+
+The four cost components in `seeds.csv` and `means.csv` sum to total link overhead in percent. Each packet stays in its originating episode. An upstream record costs 40 bytes across both links, including both shims. A bottleneck record adds 12 bytes when it shares a shim and 20 otherwise. The bottleneck contribution is split among pre-crossing traffic in the same episode (`before`), other packets in crossing episodes (`other`), and episodes without a crossing (`miss`).
+
+The 50 ms error window includes earlier departures from the preceding episode when they fall within the window. Their count and contribution appear in `tail_points` and `tail_error`. Time segments and sampler states each partition the full-window error. State counts distinguish departures from actual records. For the active state spell, `elevated_early` and `burst_early` measure the fraction of events with a strictly positive entry lead. The corresponding `_record` fields require a record before the crossing in dequeue order. The auxiliary `mae50pkt` uses exactly the last 50 departures before each crossing.
+
+Two offline interventions start from the calibrated single configurations. Each swaps one rule between the two samplers on both ports. The `quiet` intervention exchanges QUIET change limits. The `watch` intervention exchanges WATCH triggers, including the port-specific far horizon or depth threshold. Each sampler keeps its BURST trigger and gives it priority. Both interventions use the original recovery and sampling rules and report the resulting overhead without retuning.
+
+In `differences.csv`, each row subtracts the reference from the first estimate. The [figures](analysis/plot_diagnosis.py) show depth minus predictive gaps for the frozen plans and modified minus original changes for the interventions. The 95% intervals use 5,000 paired resamples of eight complete test seeds.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
