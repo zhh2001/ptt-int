@@ -533,6 +533,32 @@ Two offline interventions start from the calibrated single configurations. Each 
 
 In `differences.csv`, each row subtracts the reference from the first estimate. The [figures](analysis/plot_diagnosis.py) show depth minus predictive gaps for the frozen plans and modified minus original changes for the interventions. The 95% intervals use 5,000 paired resamples of eight complete test seeds.
 
+### Combine depth-triggered WATCH with predictive BURST
+
+The optional `watch_depth` section changes the WATCH condition in the [P4 egress control](p4src/telemetry.p4). At a normal update, crossing the event threshold or projecting a crossing within the near horizon selects BURST first. Otherwise, reaching the configured queue depth selects WATCH. The far projection remains in the telemetry record. Omitting the section retains the far-projection WATCH condition. Both modes use the same state registers, recovery logic, and packet format.
+
+```yaml
+watch_depth:
+  packets: 56
+  rule: margin
+```
+
+The [parameter generator](control/generate_p4_params.py) accepts a base depth from 1 through the event threshold. Only the egress selected by `port_epoch` scales the base depth. The `depth` rule leaves it unchanged. The `delay` rule scales depth by the reference epoch divided by the local epoch. The `margin` rule applies the same ratio to the remaining distance to the event threshold. The generator rounds the scaled quantity down and clips the resulting depth to the valid range. For example, with a 96-packet event threshold, a 5 ms reference epoch, and a 2.5 ms local epoch, the example sets WATCH at 16 packets on the selected egress and 56 elsewhere.
+
+The [hybrid experiment](experiments/hybrid.py) takes the three completed experiments containing the calibration traces. It scores 1,152 hybrid candidates per rate using WATCH depths of 4 through 96 in steps of 4, all three scaling rules, near horizons of 1, 2, 4, or 8 epochs, and QUIET rise limits of 3, 4, 6, or 8 packets. The original predictive and rate-aware depth controls reuse their full tuning grids from the batch experiment. All three disable the high-depth sampling floor.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.hybrid build/batches-RUN_ID \
+    --holds build/calibration-RUN_ID --fanin build/fanin-RUN_ID --workers 9
+.venv/bin/python -m analysis.hybrid build/hybrid-RUN_ID
+python3 -m analysis.plot_hybrid build/hybrid-RUN_ID
+```
+
+The [analysis](analysis/hybrid.py) uses the same source weighting, cost-only calibration, direct transfer, and local retuning as the batch experiment. It freezes all plans before collecting seeds 261 through 268 at 500, 1,000, and 2,000 packets/s. The cost-calibrated hybrid single configuration runs online. Replay checks its records and link overhead, then evaluates all three samplers on the same test traces.
+
+The primary comparison uses cost-only calibration of whole-run mixtures at a common tuning overhead of 1%. The single-configuration comparison uses a 1% tuning cap. Both report achieved overhead, average and worst-batch 50 ms MAE, and the 10 and 25 ms sensitivity windows. The [plots](analysis/plot_hybrid.py) show deployment results and paired differences by batch size and rate. Positive control-minus-hybrid differences indicate lower error or overhead for the hybrid.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

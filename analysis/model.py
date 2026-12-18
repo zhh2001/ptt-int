@@ -1,6 +1,8 @@
 """Integer port model shared by BMv2 conformance tests and trace replay."""
 from dataclasses import dataclass, asdict
 
+from control.generate_p4_params import rate_threshold
+
 CLOCK_MASK = (1 << 48) - 1
 
 
@@ -10,6 +12,11 @@ def port_config(cfg, switch_id, egress_port):
         predictor = dict(cfg["predictor"], epoch_us=override["epoch_us"])
         if "near_horizon" in override:
             predictor.update(near_horizon=override["near_horizon"], far_horizon=override["far_horizon"])
+        if "watch_depth" in cfg:
+            w = cfg["watch_depth"]
+            depth = rate_threshold(w["packets"], w["rule"], cfg["queue"]["event_threshold_packets"],
+                                   cfg["predictor"]["epoch_us"], override["epoch_us"])
+            cfg = dict(cfg, watch_depth=dict(w, packets=depth))
         return dict(cfg, predictor=predictor)
     return cfg
 
@@ -49,6 +56,8 @@ class Port:
                 threshold = cfg["queue"]["event_threshold_packets"]
                 # Each trigger can use its projection or a configured depth in replay.
                 watch, burst = fixed if fixed is not None else (None, None)
+                if fixed is None and "watch_depth" in cfg:
+                    watch = cfg["watch_depth"]["packets"]
                 enter_burst = (q >= threshold or near >= threshold) if burst is None else q >= burst
                 enter_watch = far >= threshold if watch is None else q >= watch
                 target = 2 if enter_burst else (1 if enter_watch else 0)

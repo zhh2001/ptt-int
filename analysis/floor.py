@@ -18,6 +18,7 @@ from analysis.replay import (
     level_policy,
     load_trace,
     online_policy,
+    rate_threshold,
     replay,
 )
 from experiments.epochs import normalized_config
@@ -62,7 +63,19 @@ def tune_scores(trace, cfg, rate, policies):
     upstream, downstream = {}, {}
     local = normalized_config(cfg, rate)
     for p in policies:
-        if p.name in ("ratelevel", "ratefloor"):
+        if p.name == "hybrid":
+            near, depth, quiet, watch, fall, rule = p.args
+            effective = rate_threshold(
+                depth,
+                rule,
+                cfg["queue"]["event_threshold_packets"],
+                cfg["predictor"]["epoch_us"],
+                local["port_epoch"]["epoch_us"],
+            )
+            a = Policy("hybrid", (near, min(depth, peak + 1), quiet, watch, fall, "depth"))
+            b = Policy("hybrid", (near, effective, quiet, watch, fall, "depth"))
+            setting = sampler_config(cfg, rate, p)
+        elif p.name in ("ratelevel", "ratefloor"):
             a, b = level_policy(p, local, (1, 2)), level_policy(p, local, (2, 2))
             # Thresholds above all upstream observations cannot be reached.
             a = Policy(a.name, (min(a.args[0], peak + 1), min(a.args[1], peak + 1), *a.args[2:]))
@@ -81,22 +94,22 @@ def tune_scores(trace, cfg, rate, policies):
         yield p.label, mae, 100 * extra / trace.original_bytes
 
 
-def tune_trace(source, rate, seed):
+def tune_trace(source, rate, seed, grid_factory=options):
     cfg = yaml.safe_load((source / "config.yaml").read_text())
     folder = source / str(rate)
     deployed = yaml.safe_load((folder / "config.yaml").read_text())
     trace = load_trace(folder / f"calibrate-{seed}")
     replay(trace, online_policy(deployed), deployed, verify=True)
-    scores = list(tune_scores(trace, cfg, rate, options(cfg)))
+    scores = list(tune_scores(trace, cfg, rate, grid_factory(cfg)))
     print(f"{rate} seed {seed}: {len(scores)} policies", flush=True)
     return scores
 
 
-def tune(source, root, workers=9, *, seeds=CALIBRATION):
+def tune(source, root, workers=9, *, seeds=CALIBRATION, grid_factory=options):
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
         jobs = {
-            (rate, seed): pool.submit(tune_trace, source, rate, seed)
+            (rate, seed): pool.submit(tune_trace, source, rate, seed, grid_factory)
             for rate in RATES
             for seed in seeds
         }
@@ -128,8 +141,8 @@ def hulls(root):
     return {key: frontier(points) for key, points in tuning_points(root).items()}
 
 
-def load_plans(root, cfg, filename="plans.csv"):
-    labels = {p.label: p for p in options(cfg)}
+def load_plans(root, cfg, filename="plans.csv", *, grid_factory=options):
+    labels = {p.label: p for p in grid_factory(cfg)}
     by_rate = defaultdict(lambda: defaultdict(dict))
     with (root / filename).open(newline="") as stream:
         for r in csv.DictReader(stream):

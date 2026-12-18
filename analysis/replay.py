@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 from analysis.model import CLOCK_MASK, Port, port_config
 from analysis.reconstruction import Dequeue, read_t1
+from control.generate_p4_params import rate_threshold
 
 
 class Policy(NamedTuple):
@@ -14,17 +15,6 @@ class Policy(NamedTuple):
     @property
     def label(self):
         return "-".join(map(str, (self.name, *self.args)))
-
-
-def rate_threshold(depth, rule, event, reference_us, local_us):
-    """Use the inverse epoch ratio to convert reference depths to local packet counts."""
-    if rule == "delay":
-        depth = depth * reference_us // local_us
-    elif rule == "margin":
-        depth = event - (event - depth) * reference_us // local_us
-    elif rule != "depth":
-        raise ValueError(f"unknown threshold rule {rule}")
-    return min(event, max(1, depth))
 
 
 def level_policy(policy, cfg, port):
@@ -47,6 +37,19 @@ def online_policy(cfg):
         c = cfg["change"]
         args = (*horizons, c["quiet_packets"], c["watch_packets"])
         if "low_fall_packets" in c:
+            if "watch_depth" in cfg and not c.get("watch_at_release"):
+                w = cfg["watch_depth"]
+                return Policy(
+                    "hybrid",
+                    (
+                        p["near_horizon"],
+                        w["packets"],
+                        c["quiet_packets"],
+                        c["watch_packets"],
+                        c["low_fall_packets"],
+                        w["rule"],
+                    ),
+                )
             name = "floor" if c.get("watch_at_release") else "gated"
             return Policy(name, (*args, c["low_fall_packets"]))
         if "fall_packets" in c:
@@ -87,6 +90,13 @@ class Sampler:
     """One sampler per switch egress. The comparison workload fits two records."""
 
     def __init__(self, policy, cfg, *, port=None):
+        if policy.name == "hybrid":
+            near, depth, quiet, watch, fall, rule = policy.args
+            cfg = dict(cfg, watch_depth={"packets": depth, "rule": rule})
+            policy = Policy("gated", (near, cfg["predictor"]["far_horizon"], quiet, watch, fall))
+        elif "watch_depth" in cfg and policy != online_policy(cfg):
+            cfg = cfg.copy()
+            del cfg["watch_depth"]
         if policy.name in ("ratelevel", "ratefloor"):
             policy = level_policy(policy, cfg, port)
         self.policy = policy

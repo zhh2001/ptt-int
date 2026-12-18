@@ -16,15 +16,15 @@ BATCHES = {"mixture": "Whole-run mixture", "single": "Single configuration"}
 PLANS = {"transfer": "Direct", "calibrated": "Cost only", "local": "Retuned"}
 
 
-def mark(ax, family, index, value, lo, hi):
-    _, marker, color = STYLES[family]
-    x = index + (list(STYLES).index(family) - 1.5) * 0.18
+def mark(ax, family, index, value, lo, hi, styles=STYLES):
+    _, marker, color = styles[family]
+    x = index + (list(styles).index(family) - (len(styles) - 1) / 2) * 0.18
     ax.vlines(x, lo, hi, color=color, lw=1.1)
     ax.plot(x, value, marker, color=color, ms=4)
 
 
-def performance(root, targets=TARGETS):
-    fig, axes = panels(targets.values(), list(PLANS.values()), "Deployment", STYLES)
+def performance(root, targets=TARGETS, styles=STYLES):
+    fig, axes = panels(targets.values(), list(PLANS.values()), "Deployment", styles)
     for col, target in enumerate(targets):
         runs = defaultdict(lambda: defaultdict(list))
         for row in read(root / target / "seeds.csv"):
@@ -34,7 +34,7 @@ def performance(root, targets=TARGETS):
         for (i, plan, family), seeds in runs.items():
             values = [fmean(v) for v in seeds.values()]
             mean, sd = fmean(values), stdev(values)
-            mark(axes[i, col], family, list(PLANS).index(plan), mean, mean - sd, mean + sd)
+            mark(axes[i, col], family, list(PLANS).index(plan), mean, mean - sd, mean + sd, styles)
         axes[1, col].axhline(1, ls="--", color="0.45", lw=0.8)
     axes[0, 0].set_ylabel("50 ms MAE (packets)")
     axes[1, 0].set_ylabel("Link overhead (%)")

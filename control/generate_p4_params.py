@@ -15,6 +15,17 @@ SCHEMA = {
 }
 
 
+def rate_threshold(depth, rule, event, reference_us, local_us):
+    """Use the inverse epoch ratio to convert reference depths to local packet counts."""
+    if rule == "delay":
+        depth = depth * reference_us // local_us
+    elif rule == "margin":
+        depth = event - (event - depth) * reference_us // local_us
+    elif rule != "depth":
+        raise ValueError(f"unknown threshold rule {rule}")
+    return min(event, max(1, depth))
+
+
 def horizon_shifts(predictor):
     near, far = predictor["near_horizon"], predictor["far_horizon"]
     if not 1 <= near < far <= 256 or any(h & (h - 1) for h in (near, far)):
@@ -40,12 +51,18 @@ def parameters(cfg):
         if isinstance(cfg["port_epoch"], dict) and "near_horizon" in cfg["port_epoch"]:
             fields.update(("near_horizon", "far_horizon"))
         schema = dict(schema, port_epoch=fields)
+    if isinstance(cfg, dict) and "watch_depth" in cfg:
+        schema = dict(schema, watch_depth={"packets", "rule"})
     if not isinstance(cfg, dict) or set(cfg) != set(schema):
         raise ValueError("configuration sections must match the default schema")
     for section, keys in schema.items():
         values = cfg[section]
         if not isinstance(values, dict) or set(values) != keys:
             raise ValueError(f"{section}: expected keys {sorted(keys)}")
+        if section == "watch_depth":
+            if type(values["packets"]) is not int or values["rule"] not in ("depth", "delay", "margin"):
+                raise ValueError("watch_depth requires integer packets and a depth, delay or margin rule")
+            continue
         if "watch_at_release" in values and type(values["watch_at_release"]) is not bool:
             raise ValueError("watch_at_release must be a boolean")
         if any(type(value) is not int for key, value in values.items() if key != "watch_at_release"):
@@ -94,6 +111,15 @@ def parameters(cfg):
             extra["PORT_NEAR_SHIFT"], extra["PORT_FAR_SHIFT"] = horizon_shifts(override)
         extra.update(PORT_EPOCH_SWITCH=override["switch_id"], PORT_EPOCH_PORT=override["egress_port"],
                      PORT_EPOCH_US=interval, PORT_GAP_RESET_US=port_gap)
+    if "watch_depth" in cfg:
+        w = cfg["watch_depth"]
+        if not 1 <= w["packets"] <= q["event_threshold_packets"]:
+            raise ValueError("WATCH depth must lie between one packet and the event threshold")
+        extra["WATCH_DEPTH"] = w["packets"]
+        if "port_epoch" in cfg:
+            extra["PORT_WATCH_DEPTH"] = rate_threshold(
+                w["packets"], w["rule"], q["event_threshold_packets"], epoch, cfg["port_epoch"]["epoch_us"]
+            )
     return {
         **extra,
         "Q_CAP": q["capacity_packets"], "Q_EVENT": q["event_threshold_packets"],

@@ -174,7 +174,7 @@ def summarize(rows, *, seeds=SEEDS, pairs=FLOOR_PAIRS, kinds=tuple(PATTERNS), re
     tables = defaultdict(list)
     for (rate, plan), families in groups.items():
         samples, costs = {}, {}
-        for family in FAMILIES:
+        for family in families:
             patterns = families[family]
             keys = {"service_pps": rate, "plan": plan, "family": family}
             means = []

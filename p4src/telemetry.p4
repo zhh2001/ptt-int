@@ -52,11 +52,17 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
             bit<48> gap_reset_us = GAP_RESET_US;
             bit<4> near_shift = NEAR_SHIFT;
             bit<4> far_shift = FAR_SHIFT;
+#ifdef WATCH_DEPTH
+            bit<32> watch_depth = WATCH_DEPTH;
+#endif
             switch_id_reg.read(switch_id, 0);
 #ifdef PORT_EPOCH_US
             if (switch_id == PORT_EPOCH_SWITCH && eport == PORT_EPOCH_PORT) {
                 epoch_us = PORT_EPOCH_US;
                 gap_reset_us = PORT_GAP_RESET_US;
+#ifdef PORT_WATCH_DEPTH
+                watch_depth = PORT_WATCH_DEPTH;
+#endif
 #ifdef PORT_NEAR_SHIFT
                 near_shift = PORT_NEAR_SHIFT;
                 far_shift = PORT_FAR_SHIFT;
@@ -108,7 +114,11 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                         far_q = q32 + (trend >> far_shift);
                         if (q32 >= Q_EVENT || near_q >= Q_EVENT) {
                             target = STATE_BURST;
+#ifdef WATCH_DEPTH
+                        } else if (q32 >= watch_depth) {
+#else
                         } else if (far_q >= Q_EVENT) {
+#endif
                             target = STATE_WATCH;
                         } else {
                             target = STATE_QUIET;

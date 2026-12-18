@@ -25,7 +25,7 @@ from experiments.transfer import RATES
 def selections(source, target):
     """Use target costs alone to reorder and mix the source vertices."""
     original, calibrated, local = {}, {}, {}
-    for family in FAMILIES:
+    for family in source:
         original[family] = frontier(source[family])
         costs = {p.label: p.cost for p in target[family]}
         calibrated[family] = sorted(Point(costs[p.label], p.mae, p.label) for p in original[family])
@@ -67,7 +67,7 @@ def freeze(root):
         write_csv(root / target / "plans.csv", rows)
 
 
-def penalties(rows, seeds):
+def penalties(rows, seeds, *, families=FAMILIES, pairs=PAIRS[:2]):
     """Pair transfer and local estimates, then compare the penalties of the two triggers."""
     rng = random.Random(2027)
     draws = [rng.choices(range(len(seeds)), k=len(seeds)) for _ in range(5000)]
@@ -91,12 +91,12 @@ def penalties(rows, seeds):
             for metric in ("mae50", "worst", "cost"):
                 keys = {"service_pps": rate, "plan": plan, "metric": metric}
                 deltas = {}
-                for family in FAMILIES:
+                for family in families:
                     a = samples[plan, family][metric]
                     b = samples["local", family][metric]
                     deltas[family] = [x - y for x, y in zip(a, b, strict=True)]
                     yield dict(**keys, first=family, second="", **difference(a, b))
-                for first, second in PAIRS[:2]:
+                for first, second in pairs:
                     yield dict(
                         **keys,
                         first=first,

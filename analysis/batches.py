@@ -44,15 +44,13 @@ def choice(rate, plan, family, p, probability=1.0):
     }
 
 
-def prepare(directory, root):
-    holds, fanin = (tuning_points(directory / name) for name in ("holds", "fanin"))
+def save_source(root, grids, families):
     source = root / "source"
     source.mkdir()
     scores, plans = [], []
     for rate in RATES:
-        for family in FAMILIES:
-            key = rate, family
-            points = list(pooled(holds[key], fanin[key]))
+        for family in families:
+            points = grids[rate, family]
             for p in points:
                 scores.append(
                     {"service_pps": rate, "policy": p.label, "mae": p.mae, "cost": p.cost}
@@ -62,8 +60,14 @@ def prepare(directory, root):
             plans.append(choice(rate, "single-transfer", family, best(points)))
     write_csv(source / "tuning.csv", scores)
     write_csv(source / "plans.csv", plans)
+
+
+def prepare(directory, root):
+    holds, fanin = (tuning_points(directory / name) for name in ("holds", "fanin"))
+    grids = {k: list(pooled(holds[k], fanin[k])) for k in holds}
+    save_source(root, grids, FAMILIES)
     cfg = yaml.safe_load((root / "config.yaml").read_text())
-    selected = load_plans(source, cfg)
+    selected = load_plans(root / "source", cfg)
     return {r: next(iter(selected[r]["single-transfer", "gated"])) for r in RATES}
 
 
@@ -74,33 +78,31 @@ def single_selections(source, target):
     return calibrated, best(target)
 
 
-def freeze(root):
+def freeze(root, families=FAMILIES):
     source = tuning_points(root / "source")
     target = tuning_points(root)
     with (root / "source" / "plans.csv").open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     for rate in RATES:
-        original = {f: source[rate, f] for f in FAMILIES}
-        local = {f: target[rate, f] for f in FAMILIES}
+        original = {f: source[rate, f] for f in families}
+        local = {f: target[rate, f] for f in families}
         for row in selections(original, local):
             if row["plan"] != "transfer":
                 rows.append({"service_pps": rate, **row})
-        for family in FAMILIES:
+        for family in families:
             calibrated, tuned = single_selections(original[family], local[family])
             rows.append(choice(rate, "single-calibrated", family, calibrated))
             rows.append(choice(rate, "single-local", family, tuned))
     write_csv(root / "plans.csv", rows)
 
 
-def analyze(root):
-    cfg = yaml.safe_load((root / "config.yaml").read_text())
-    plans = load_plans(root, cfg)
+def evaluate(root, cfg, plans, seeds, online, families=FAMILIES, pairs=PAIRS):
     for rate in RATES:
         deployed = yaml.safe_load((root / str(rate) / "config.yaml").read_text())
-        if plans[rate]["single-transfer", "gated"] != {online_policy(deployed): 1.0}:
-            raise ValueError(f"{rate}: expected the frozen source predictor")
+        if plans[rate][online] != {online_policy(deployed): 1.0}:
+            raise ValueError(f"{rate}: unexpected online sampler")
     kinds = tuple(KINDS)
-    scores = score_plans(root, cfg, plans, SEEDS, kinds)
+    scores = score_plans(root, cfg, plans, seeds, kinds)
     for mode in ("mixture", "single"):
         dest = root / mode
         dest.mkdir(exist_ok=True)
@@ -109,8 +111,16 @@ def analyze(root):
             for r in scores
             if r["plan"].startswith("single-") == (mode == "single")
         ]
-        write_tables(dest, rows, SEEDS, PAIRS, kinds)
-        write_csv(dest / "penalties.csv", penalties(rows, SEEDS))
+        write_tables(dest, rows, seeds, pairs, kinds)
+        write_csv(
+            dest / "penalties.csv", penalties(rows, seeds, families=families, pairs=pairs[:2])
+        )
+
+
+def analyze(root):
+    cfg = yaml.safe_load((root / "config.yaml").read_text())
+    plans = load_plans(root, cfg)
+    evaluate(root, cfg, plans, SEEDS, ("single-transfer", "gated"))
 
 
 if __name__ == "__main__":
