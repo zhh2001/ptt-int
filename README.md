@@ -467,6 +467,30 @@ Seeds 231 through 238 provide 24 fresh test runs. Each rate deploys the original
 
 The analysis preserves the preceding experiment's pattern weights, window definitions, paired intervals, and time decomposition. In `retuning.csv`, positive differences indicate a reduction in MAE or overhead from `cost-only` to `prior-budget`. The [plots](analysis/plot_retune.py) compare the primary and single-configuration results, then show the effect of retuning at the previous target.
 
+### Test transfer in both directions
+
+The [bidirectional analysis](analysis/bidirectional.py) replays 48 existing test traces. It uses the completed trajectory calibration and fan-in retuning directories as read-only inputs. Each output subdirectory names the **target** workload.
+
+```sh
+.venv/bin/python -m analysis.bidirectional build/calibration-RUN_ID build/retune-RUN_ID --workers 9
+python3 -m analysis.plot_bidirectional build/bidirectional-RUN_ID
+```
+
+| Target | Patterns | Tuning seeds | Test seeds |
+|---|---|---|---|
+| `holds` | Continuous rise and three hold depths | 191 through 193 | 201 through 208 |
+| `fanin` | Together, staggered, and two waves | 211 through 213 | 231 through 238 |
+
+The search scores the full grid on the nine controlled tuning runs and reuses the corresponding fan-in grid from `tuning.csv`. Each family and rate has its own lower convex envelope of 50 ms MAE versus link overhead. Both directions use three plans.
+
+- `transfer` takes the source envelope at 1% and preserves the configurations and whole-run probabilities.
+- `calibrated` takes all source vertices, sorts them by overhead on the target tuning traces, and mixes adjacent costs. Only byte counts guide this reweighting.
+- `local` selects from the full target envelope using target tuning error and overhead. The last two plans share the feasible cost closest to 1% across all four families at each rate.
+
+Both sets of probabilities in `plans.csv` are frozen before replay. The analysis reports achieved test overhead, equal-weight mean MAE, and worst-pattern MAE in `summary.csv`. A change in overhead can affect direct transfer error.
+
+In `penalties.csv`, a row with an empty `second` field subtracts the same family's local result from its transferred or calibrated result. Rows with two families subtract the predictive penalty from the depth penalty under the same floor setting. Positive MAE differences in these rows indicate a smaller transfer penalty for prediction. The 95% intervals use 5,000 paired bootstrap draws over eight complete test seeds per target. Each draw preserves all service rates and patterns and reselects the worst pattern for each plan and family. The [plots](analysis/plot_bidirectional.py) show absolute performance, direct transfer penalties, and penalties after cost calibration.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

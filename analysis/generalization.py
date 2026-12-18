@@ -61,8 +61,8 @@ def pattern_metrics(events, trains, original_bytes, threshold):
     }
 
 
-def collect(root, rate, cfg, plans, seeds=SEEDS, kinds=tuple(PATTERNS)):
-    folder = root / str(rate)
+def collect(root, rate, cfg, plans, seeds=SEEDS, kinds=tuple(PATTERNS), source=None):
+    folder = (source or root) / str(rate)
     deployed = yaml.safe_load((folder / "config.yaml").read_text())
     online = online_policy(deployed)
     cap = plans.get(("cap-1.0", "floor"))
@@ -119,7 +119,7 @@ def collect(root, rate, cfg, plans, seeds=SEEDS, kinds=tuple(PATTERNS)):
                     )
                 )
     for name, rows in logs.items():
-        write_csv(folder / f"{name}.csv", rows)
+        write_csv(root / str(rate) / f"{name}.csv", rows)
     return scores
 
 
@@ -233,9 +233,14 @@ def analyze(root):
     evaluate_plans(root, cfg, plans, SEEDS, FLOOR_PAIRS)
 
 
-def evaluate_plans(root, cfg, plans, seeds, pairs, *, kinds=tuple(PATTERNS), reference=REFERENCE):
+def evaluate_plans(
+    root, cfg, plans, seeds, pairs, *, kinds=tuple(PATTERNS), reference=REFERENCE, source=None
+):
     with ProcessPoolExecutor(len(RATES)) as pool:
-        jobs = [pool.submit(collect, root, rate, cfg, plans[rate], seeds, kinds) for rate in RATES]
+        jobs = [
+            pool.submit(collect, root, rate, cfg, plans[rate], seeds, kinds, source)
+            for rate in RATES
+        ]
         rows = [r for job in jobs for r in job.result()]
     rows += list(pooled(rows))
     write_csv(root / "seeds.csv", rows)
