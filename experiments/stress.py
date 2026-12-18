@@ -47,6 +47,8 @@ def phases(kind, target, buildup_ms):
 class Traffic:
     """Merge a paced flow and a second UDP flow with random packet times."""
 
+    flow_count = 2
+
     def __init__(self, kind, seed):
         rng = random.Random(seed)
         jitter = random.Random(f"background-{seed}")
@@ -82,14 +84,13 @@ class Traffic:
         for fraction, is_background in sorted(times):
             self.arrivals.append(((start + duration * fraction) / 1000, is_background))
 
-    def send(self, tx, background, dst):
+    def send(self, sockets, dst):
         start = time.monotonic()
-        for seq, (offset, secondary) in enumerate(self.arrivals, 1):
+        for seq, (offset, flow) in enumerate(self.arrivals, 1):
             delay = start + offset - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            sock = background if secondary else tx
-            sock.sendto(seq.to_bytes(4, "big") + bytes(256), dst)
+            sockets[flow].sendto(seq.to_bytes(4, "big") + bytes(256), dst)
 
 
 def collect_runs(root):

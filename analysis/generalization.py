@@ -61,13 +61,14 @@ def pattern_metrics(events, trains, original_bytes, threshold):
     }
 
 
-def collect(root, rate, cfg, plans, seeds=SEEDS):
+def collect(root, rate, cfg, plans, seeds=SEEDS, kinds=tuple(PATTERNS)):
     folder = root / str(rate)
     deployed = yaml.safe_load((folder / "config.yaml").read_text())
     online = online_policy(deployed)
-    if plans["cap-1.0", "floor"] != {online: 1.0} or deployed != sampler_config(cfg, rate, online):
+    cap = plans.get(("cap-1.0", "floor"))
+    if (cap is not None and cap != {online: 1.0}) or deployed != sampler_config(cfg, rate, online):
         raise ValueError(f"{rate}: unexpected online sampler")
-    policies = sorted(set(chain.from_iterable(plans.values())))
+    policies = sorted(set(chain.from_iterable(plans.values())) | {online})
     scores = []
     logs = defaultdict(list)
     for seed in seeds:
@@ -82,18 +83,24 @@ def collect(root, rate, cfg, plans, seeds=SEEDS):
             for row in rows:
                 index[name, row["policy"], row["kind"]].append(row)
         deployed_trains = [t for t in details["trains"] if t["policy"] == online.label]
-        logs["observed"].extend(observed(run, deployed_trains))
+        if kinds == tuple(PATTERNS):
+            logs["observed"].extend(observed(run, deployed_trains))
+        else:
+            logs["observed"].extend(
+                {k: t[k] for k in ("seed", "kind", "slot", "target", "peak")}
+                for t in deployed_trains
+            )
         counts = {
-            sum(int(t["count"]) for t in deployed_trains if t["kind"] == kind) for kind in PATTERNS
+            sum(int(t["count"]) for t in deployed_trains if t["kind"] == kind) for kind in kinds
         }
         if len(counts) != 1:
             raise ValueError(f"{run}: unmatched packet counts")
-        for kind in PATTERNS:
+        for kind in kinds:
             metrics = {
                 p: pattern_metrics(
                     index["events", p.label, kind],
                     index["trains", p.label, kind],
-                    results[0].original_bytes / len(PATTERNS),
+                    results[0].original_bytes / len(kinds),
                     cfg["queue"]["event_threshold_packets"],
                 )
                 for p in policies
@@ -143,7 +150,7 @@ def pooled(rows):
 def estimates(group, draws, field="mae50"):
     """Use the same seed indices for every pattern and reselect the maximum on each draw."""
     samples = {}
-    for kind in PATTERNS:
+    for kind in group:
         values = [r[field] for r in group[kind]]
         samples[kind] = [fmean(values)] + [fmean(values[i] for i in ids) for ids in draws]
     columns = list(samples.values())
@@ -158,7 +165,7 @@ def difference(first, second):
     return {"difference": delta[0], "lo95": draws[125], "hi95": draws[-126]}
 
 
-def summarize(rows, *, seeds=SEEDS, pairs=FLOOR_PAIRS):
+def summarize(rows, *, seeds=SEEDS, pairs=FLOOR_PAIRS, kinds=tuple(PATTERNS), reference=REFERENCE):
     rng = random.Random(2027)
     draws = [rng.choices(range(len(seeds)), k=len(seeds)) for _ in range(5000)]
     groups = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
@@ -171,7 +178,7 @@ def summarize(rows, *, seeds=SEEDS, pairs=FLOOR_PAIRS):
             patterns = families[family]
             keys = {"service_pps": rate, "plan": plan, "family": family}
             means = []
-            for kind in PATTERNS:
+            for kind in kinds:
                 group = patterns[kind]
                 group.sort(key=lambda r: r["seed"])
                 if tuple(r["seed"] for r in group) != seeds:
@@ -194,14 +201,14 @@ def summarize(rows, *, seeds=SEEDS, pairs=FLOOR_PAIRS):
             )
             sim = samples[family] = estimates(patterns, draws)
             costs[family] = estimates(patterns, draws, "cost")
-            for kind in PATTERNS:
-                if kind != REFERENCE:
+            for kind in kinds:
+                if reference is not None and kind != reference:
                     tables["shifts"].append(
                         dict(
                             **keys,
                             kind=kind,
-                            reference=REFERENCE,
-                            **difference(sim[kind], sim[REFERENCE]),
+                            reference=reference,
+                            **difference(sim[kind], sim[reference]),
                         )
                     )
         for first, second in pairs:
@@ -226,14 +233,17 @@ def analyze(root):
     evaluate_plans(root, cfg, plans, SEEDS, FLOOR_PAIRS)
 
 
-def evaluate_plans(root, cfg, plans, seeds, pairs):
+def evaluate_plans(root, cfg, plans, seeds, pairs, *, kinds=tuple(PATTERNS), reference=REFERENCE):
     with ProcessPoolExecutor(len(RATES)) as pool:
-        jobs = [pool.submit(collect, root, rate, cfg, plans[rate], seeds) for rate in RATES]
+        jobs = [pool.submit(collect, root, rate, cfg, plans[rate], seeds, kinds) for rate in RATES]
         rows = [r for job in jobs for r in job.result()]
     rows += list(pooled(rows))
     write_csv(root / "seeds.csv", rows)
-    for name, records in summarize(rows, seeds=seeds, pairs=pairs).items():
+    for name, records in summarize(
+        rows, seeds=seeds, pairs=pairs, kinds=kinds, reference=reference
+    ).items():
         write_csv(root / f"{name}.csv", records)
+    return rows
 
 
 if __name__ == "__main__":

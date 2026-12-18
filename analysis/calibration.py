@@ -57,17 +57,23 @@ def measure_costs(root, seeds):
     return means
 
 
-def selections(costs):
-    """Match the 1% target and both limits of the four-way overlap."""
+def selections(costs, *, nearest=False):
+    """Match 1% and both limits, or just the feasible target closest to 1%."""
     ordered = {
         family: sorted(Cost(c, p) for p, c in costs.items() if p.name == family)
         for family in FAMILIES
     }
     low = max(points[0].cost for points in ordered.values())
     high = min(points[-1].cost for points in ordered.values())
-    if not low <= 1.0 <= high:
+    if low > high:
+        raise ValueError("no common calibration range")
+    if nearest:
+        targets = (("matched", min(high, max(low, 1.0))),)
+    elif not low <= 1.0 <= high:
         raise ValueError(f"1% outside common calibration range [{low}, {high}]")
-    for plan, target in (("matched", 1.0), ("low", low), ("high", high)):
+    else:
+        targets = (("matched", 1.0), ("low", low), ("high", high))
+    for plan, target in targets:
         for family, points in ordered.items():
             for point, prob in weights(points, target):
                 yield {
@@ -80,9 +86,13 @@ def selections(costs):
                 }
 
 
-def freeze(root, seeds):
+def freeze(root, seeds, *, nearest=False):
     costs = measure_costs(root, seeds)
-    records = [dict(service_pps=rate, **row) for rate in RATES for row in selections(costs[rate])]
+    records = [
+        dict(service_pps=rate, **row)
+        for rate in RATES
+        for row in selections(costs[rate], nearest=nearest)
+    ]
     write_csv(root / "frozen.csv", records)
 
 

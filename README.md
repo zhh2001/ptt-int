@@ -418,6 +418,31 @@ The previous 1% cap configuration with the predictive sampling floor runs online
 
 The analysis uses the same event windows, equal pattern weights, and paired bootstrap as the preceding experiment. Both `differences.csv` (50 ms MAE in packets) and `cost_gaps.csv` (percentage points) subtract the second family from the first. Each depth trigger is paired with the predictor using the same floor setting. A third comparison subtracts the predictor with the floor from the original predictor. Worst MAE compares each family's largest pattern mean. The [plots](analysis/plot_calibration.py) show the paired gaps by pattern, results by service rate, and sensitivity to the calibration target.
 
+### Transfer the calibrated samplers to concurrent UDP flows
+
+The [fan-in experiment](experiments/fanin.py) takes the completed calibration directory above. One T1 sender uses nine UDP source sockets to reach one receiver. Eight foreground flows share a bottleneck with a background flow. Packet lengths, the topology, and the online sampler stay fixed.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.fanin build/calibration-RUN_ID
+.venv/bin/python -m analysis.fanin build/fanin-RUN_ID
+python3 -m analysis.plot_fanin build/fanin-RUN_ID
+```
+
+Each run randomly interleaves six episodes of each start pattern. Four slots carry 188 or 192 foreground packets and two carry 168. Within each slot, the patterns share per-flow packet counts, relative timing jitter, and background arrivals. The first packet of each foreground flow is scheduled at its start. Each subsequent packet falls at a random time within its own pacing interval.
+
+| Start pattern | Foreground schedule in service intervals |
+|---|---|
+| Together | All eight flows start at zero and send over 112 intervals. |
+| Staggered | Starts are evenly spaced from 0 to 40. Each flow sends over 72 intervals. |
+| Two waves | Four flows start at 0 and four at 68. Each wave carries half the foreground packets over 44 intervals. |
+
+The background flow sends one packet at a random time in each block of four intervals throughout the 112 active intervals and the following 260 drain intervals. A seed preserves the packet sequence across rates. Actual bottleneck dequeues determine crossings.
+
+The primary comparison (`transfer`) keeps the previous 1% calibration probabilities in `transfer.csv`. The secondary comparison (`local`) uses only overhead measurements from nine new runs with seeds 211 through 213. At each rate it matches the target closest to 1% within the four families' common cost interval. The experiment freezes these probabilities in `frozen.csv` before collecting the 24 test runs with seeds 221 through 228.
+
+The [analysis](analysis/fanin.py) evaluates both sets of whole-run probabilities on the same test traces, weighting the three patterns and rates equally. It reports mean and worst-pattern 50 ms MAE, 10 and 25 ms MAE, and achieved overhead. In `contributions.csv`, the three time segments share the full 50 ms denominator. Their paired differences sum to the corresponding MAE difference in `differences.csv`. Intervals use 5,000 paired bootstrap draws of complete test seeds. The [plots](analysis/plot_fanin.py) show paired gaps, results by rate, and the timing of the gains.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

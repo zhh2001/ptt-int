@@ -5,7 +5,7 @@ import csv
 import os
 import random
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 from typing import NamedTuple
 
@@ -92,8 +92,7 @@ def collect(directory, cfg, seed, pipeline=None, *, traffic=None, service_pps=SE
         logs = [sw.log_file for sw in net.switches.values()]
         source, sink = net.host("t1h1"), net.host("t1h2")
         with (
-            udp_socket(source) as tx,
-            udp_socket(source) if traffic is not None else nullcontext() as background,
+            ExitStack() as senders,
             udp_socket(sink) as plain,
             udp_socket(sink) as reports,
             capture(source, sink, pcap, count, service_pps=service_pps),
@@ -102,9 +101,12 @@ def collect(directory, cfg, seed, pipeline=None, *, traffic=None, service_pps=SE
             reports.bind((sink.primary_ip, packet["int_port"]))
             dst = (sink.primary_ip, APP_PORT)
             if traffic is None:
-                send(tx, dst, trains)
+                send(senders.enter_context(udp_socket(source)), dst, trains)
             else:
-                traffic.send(tx, background, dst)
+                sockets = [
+                    senders.enter_context(udp_socket(source)) for _ in range(traffic.flow_count)
+                ]
+                traffic.send(sockets, dst)
     counts = write_queue_trace(logs, directory / "queue_trace.csv")
     total, sampled = parse_pcap_to_csv(
         pcap, directory / "telemetry.csv", packet["int_port"], packet["max_hops"]
