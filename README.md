@@ -584,6 +584,29 @@ The primary comparison matches expected tuning overhead at 1% using probability-
 
 Each workload directory contains tuning scores, frozen plans, per-seed results, mean and worst-pattern errors, paired differences, and measured cost gaps. The top-level `summary.csv` weights workloads equally, with equal weight for each rate and traffic pattern within a workload. The top-level `differences.csv` subtracts predictive sampling from each control and includes shorter-window comparisons with the rate-aware depth control at 1%. The 95% intervals use 5,000 paired bootstrap resamples of complete seeds within each workload, preserving the pairing across rates and patterns. The [plots](analysis/plot_baselines.py) show MAE against achieved link overhead, paired gaps by tuning budget, and sensitivity to the reconstruction window.
 
+### Explain when prediction improves reconstruction
+
+The [event analysis](analysis/applicability.py) reuses the frozen 1% whole-run mixtures and single settings for predictive and rate-aware depth sampling. Supply the baseline comparison directory and the three original test collections.
+
+```sh
+.venv/bin/python -m analysis.applicability build/baselines-RUN_ID \
+    --holds build/calibration-RUN_ID --retune build/retune-RUN_ID \
+    --hybrid build/hybrid-RUN_ID
+python3 -m analysis.plot_applicability build/applicability-RUN_ID
+```
+
+For each crossing, the analysis splits the preceding 50 ms at 25 and 10 ms. A dequeue exactly on an internal boundary belongs to the shorter window. Each segment contributes its sum of absolute errors divided by the number of dequeues in the full 50 ms window. The three contributions sum to the event MAE.
+
+At a dequeue, carrying forward the previous report would incur an absolute error of `carry`. A new report removes this error immediately (`corrected`). The remaining error is split by whether the estimate is below or above the actual depth. The analysis attributes each term and report count to the sampler state at that dequeue. The gap is depth MAE minus predictive MAE. It equals the depth-minus-predictive difference in carried error plus the predictive-minus-depth difference in immediate corrections. Each configuration runs over the entire trace before probability weighting.
+
+The [linear model](analysis/gap_model.py) fits one equation per segment and deployment mode. The reference uses a separate mean gap for each service rate. The extended model adds the mean and population standard deviation of signed queue depth changes between consecutive dequeues inside that segment. These features use the complete queue trace for retrospective analysis. Training weights give equal mass to workloads, then to seed, rate and traffic pattern combinations, then to crossings within each combination.
+
+The analysis refits the model while holding out each entire seed and each entire workload in turn. It sums the three held-out contributions before measuring the absolute and squared errors of the estimated event gap. The telemetry configurations stay fixed in every fold.
+
+- `segments.csv` and `summary.csv` contain per-event and aggregated queue features, report counts and error terms. `intervals.csv` gives 95% paired intervals for observed segment gaps from 5,000 complete-seed bootstrap resamples within workloads.
+- `coefficients.csv` contains full-data and fold-specific fits. `predictions.csv` contains held-out event gaps and estimates. `validation.csv` reports MAE and RMSE for those estimates.
+- The [plots](analysis/plot_applicability.py) show error contributions, report placement by state, and held-out performance.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
