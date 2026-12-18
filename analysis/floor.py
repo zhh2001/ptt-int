@@ -40,13 +40,18 @@ def options(cfg):
 
 
 def port_score(points, sampler, windows=()):
-    """Cache per-port emissions as a bitmap. The first change record initializes the estimate."""
+    """Cache emissions and reconstruct from reports, independent of sampler registers."""
     emitted = bytearray(len(points))
     errors = []
+    last = None
     for i, point in enumerate(points):
         emitted[i] = sampler.step(point)
         if windows:
-            errors.append(abs(point.qdepth + 1 - sampler.port.report_code))
+            if emitted[i]:
+                last = point.qdepth
+            if last is None:
+                raise ValueError("missing initial queue report")
+            errors.append(abs(point.qdepth - last))
     mae = fmean(fmean(errors[i] for i in window) for window in windows) if windows else None
     return int.from_bytes(emitted, "little"), mae
 

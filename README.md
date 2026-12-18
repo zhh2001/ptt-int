@@ -559,6 +559,31 @@ The [analysis](analysis/hybrid.py) uses the same source weighting, cost-only cal
 
 The primary comparison uses cost-only calibration of whole-run mixtures at a common tuning overhead of 1%. The single-configuration comparison uses a 1% tuning cap. Both report achieved overhead, average and worst-batch 50 ms MAE, and the 10 and 25 ms sensitivity windows. The [plots](analysis/plot_hybrid.py) show deployment results and paired differences by batch size and rate. Positive control-minus-hybrid differences indicate lower error or overhead for the hybrid.
 
+### Compare five sampling families across workloads
+
+The [baseline comparison](analysis/baselines.py) replays five samplers on three completed T1 workloads. Supply the experiment directories containing the calibration and test traces.
+
+```sh
+.venv/bin/python -m analysis.baselines \
+    --holds build/calibration-RUN_ID \
+    --fanin build/fanin-RUN_ID --retune build/retune-RUN_ID \
+    --batches build/batches-RUN_ID --hybrid build/hybrid-RUN_ID \
+    --workers 9
+python3 -m analysis.plot_baselines build/baselines-RUN_ID
+```
+
+| Workload | Tuning seeds | Test seeds |
+|---|---|---|
+| Controlled queues | 191 through 193 | 201 through 208 |
+| UDP fan-in | 211 through 213 | 231 through 238 |
+| Random UDP batches | 241 through 243 | 261 through 268 |
+
+At each workload and service rate, the search covers 40 predictive settings, 6,408 rate-aware depth settings, 32 fixed change thresholds, 31 periodic intervals, and 31 event-triggered intervals. Both state machines disable the high-depth sampling floor. Fixed change sampling compares every dequeue with the last reported depth using an absolute threshold of 1 through 32 packets. Periodic and event-triggered sampling independently choose a period of 2 through 32 packets. Event-triggered sampling also reports every dequeue at or above 96 packets without restarting the periodic counter. All samplers report the first packet and enforce the same 100 ms maximum silence.
+
+The primary comparison matches expected tuning overhead at 1% using probability-weighted whole-run replays. Additional targets are 0.90%, 0.95%, 1.05%, and 1.10%. For each target, the analysis also selects the lowest-error single setting under the tuning cap from the full grid. It freezes all settings and probabilities before test replay. Both modes minimize 50 ms pre-crossing MAE and reuse the same settings for the 10 and 25 ms windows.
+
+Each workload directory contains tuning scores, frozen plans, per-seed results, mean and worst-pattern errors, paired differences, and measured cost gaps. The top-level `summary.csv` weights workloads equally, with equal weight for each rate and traffic pattern within a workload. The top-level `differences.csv` subtracts predictive sampling from each control and includes shorter-window comparisons with the rate-aware depth control at 1%. The 95% intervals use 5,000 paired bootstrap resamples of complete seeds within each workload, preserving the pairing across rates and patterns. The [plots](analysis/plot_baselines.py) show MAE against achieved link overhead, paired gaps by tuning budget, and sensitivity to the reconstruction window.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

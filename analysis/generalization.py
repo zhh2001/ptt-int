@@ -159,10 +159,14 @@ def estimates(group, draws, field="mae50"):
     return samples
 
 
-def difference(first, second):
-    delta = [a - b for a, b in zip(first, second, strict=True)]
+def paired_interval(delta):
+    """Summarize the observed gap followed by 5,000 paired bootstrap gaps."""
     draws = sorted(delta[1:])
     return {"difference": delta[0], "lo95": draws[125], "hi95": draws[-126]}
+
+
+def difference(first, second):
+    return paired_interval([a - b for a, b in zip(first, second, strict=True)])
 
 
 def summarize(rows, *, seeds=SEEDS, pairs=FLOOR_PAIRS, kinds=tuple(PATTERNS), reference=REFERENCE):

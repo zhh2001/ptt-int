@@ -164,7 +164,8 @@ class Sampler:
             )
         elif name == "reactive":
             port.state = 2 if q >= cfg["queue"]["event_threshold_packets"] else 0
-            emit = port.state == 2 or (port.sample_counter & cfg["sampling"]["quiet_mask"]) == 0
+            period = args[0] if args else cfg["sampling"]["quiet_mask"] + 1
+            emit = port.state == 2 or port.sample_counter % period == 0
         else:
             raise ValueError(f"unknown policy {name}")
         port.sample_counter += 1
