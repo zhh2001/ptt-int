@@ -443,6 +443,30 @@ The primary comparison (`transfer`) keeps the previous 1% calibration probabilit
 
 The [analysis](analysis/fanin.py) evaluates both sets of whole-run probabilities on the same test traces, weighting the three patterns and rates equally. It reports mean and worst-pattern 50 ms MAE, 10 and 25 ms MAE, and achieved overhead. In `contributions.csv`, the three time segments share the full 50 ms denominator. Their paired differences sum to the corresponding MAE difference in `differences.csv`. Intervals use 5,000 paired bootstrap draws of complete test seeds. The [plots](analysis/plot_fanin.py) show paired gaps, results by rate, and the timing of the gains.
 
+### Retune both triggers for UDP fan-in
+
+The [retuning experiment](experiments/retune.py) takes the completed fan-in directory. It reuses only the nine calibration traces from seeds 211 through 213 for selection. Both link overhead and reconstruction error now guide the search. Each service rate has separate choices for all four families. With and without the high-depth floor, the search considers 40 predictive and 6,408 rate-aware depth configurations per rate.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.retune build/fanin-RUN_ID --workers 9
+.venv/bin/python -m analysis.retune build/retune-RUN_ID
+python3 -m analysis.plot_retune build/retune-RUN_ID
+```
+
+The [selection code](analysis/retune.py) averages per-run 50 ms MAE and overhead across tuning seeds. It saves all candidate scores in `tuning.csv` and the selected configurations and whole-run probabilities in `plans.csv`. Each family has its own lower convex envelope of MAE versus overhead.
+
+| Plan | Selection at each service rate |
+|---|---|
+| `matched` | Interpolate adjacent vertices at the common efficient cost closest to 1%. This is the primary comparison. |
+| `single` | Minimize MAE over all individual candidates within the same cap. A candidate above a segment of the envelope can win. |
+| `prior-budget` | Interpolate the new envelopes at the previous fan-in calibration target. |
+| `cost-only` | Keep the previous calibration probabilities from `cost-only.csv` at that same target. |
+
+Seeds 231 through 238 provide 24 fresh test runs. Each rate deploys the original predictor's `single` selection. Replay checks the receiver records and link bytes for that configuration, then evaluates all plans on the same traces. Mixtures report expectations over entire runs. The test overhead can differ from the tuning target.
+
+The analysis preserves the preceding experiment's pattern weights, window definitions, paired intervals, and time decomposition. In `retuning.csv`, positive differences indicate a reduction in MAE or overhead from `cost-only` to `prior-budget`. The [plots](analysis/plot_retune.py) compare the primary and single-configuration results, then show the effect of retuning at the previous target.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

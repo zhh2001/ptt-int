@@ -92,16 +92,16 @@ def tune_trace(source, rate, seed):
     return scores
 
 
-def tune(source, root, workers=9):
+def tune(source, root, workers=9, *, seeds=CALIBRATION):
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
         jobs = {
             (rate, seed): pool.submit(tune_trace, source, rate, seed)
             for rate in RATES
-            for seed in CALIBRATION
+            for seed in seeds
         }
         for rate in RATES:
-            for scores in zip(*(jobs[rate, seed].result() for seed in CALIBRATION), strict=True):
+            for scores in zip(*(jobs[rate, seed].result() for seed in seeds), strict=True):
                 rows.append(
                     {
                         "service_pps": rate,
@@ -113,7 +113,7 @@ def tune(source, root, workers=9):
     write_csv(root / "tuning.csv", rows)
 
 
-def hulls(root):
+def tuning_points(root):
     by_rate = defaultdict(list)
     with (root / "tuning.csv").open(newline="") as stream:
         for r in csv.DictReader(stream):
@@ -121,7 +121,11 @@ def hulls(root):
             by_rate[int(r["service_pps"]), label.split("-")[0]].append(
                 Point(float(r["cost"]), float(r["mae"]), label)
             )
-    return {key: frontier(points) for key, points in by_rate.items()}
+    return by_rate
+
+
+def hulls(root):
+    return {key: frontier(points) for key, points in tuning_points(root).items()}
 
 
 def load_plans(root, cfg, filename="plans.csv"):

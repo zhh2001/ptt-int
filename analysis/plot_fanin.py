@@ -13,15 +13,19 @@ COLUMNS = (("transfer", "Frozen transfer"), ("local", "Local calibration"))
 LABELS = ("Together", "Staggered", "Waves")
 
 
-def timing(root):
+def timing(root, *, columns=COLUMNS):
     fig, axes = panels(
-        [title for _, title in COLUMNS], [*LABELS, "Mean"], "Flow start pattern", SEGMENTS
+        [title for _, title in columns], [*LABELS, "Mean"], "Flow start pattern", SEGMENTS
     )
     kinds = [*KINDS, "mean"]
     for row in read(root / "contributions.csv"):
-        if row["service_pps"] != "all" or row["first"] not in ("ratelevel", "ratefloor"):
+        if (
+            row["plan"] not in dict(columns)
+            or row["service_pps"] != "all"
+            or row["first"] not in ("ratelevel", "ratefloor")
+        ):
             continue
-        col = list(dict(COLUMNS)).index(row["plan"])
+        col = list(dict(columns)).index(row["plan"])
         ax = axes[int(row["first"] == "ratefloor"), col]
         segment = row["segment"]
         _, marker, color = SEGMENTS[segment]

@@ -18,9 +18,9 @@ from experiments.shapes import cells, collect_runs
 from experiments.transfer import RATES
 
 
-def deploy(root, online):
+def deploy(root, online, *, seeds=SEEDS):
     cfg = yaml.safe_load((root / "config.yaml").read_text())
-    write_csv(root / "schedule.csv", cells(SEEDS))
+    write_csv(root / "schedule.csv", cells(seeds))
     for rate in RATES:
         folder = root / str(rate)
         folder.mkdir()
