@@ -81,7 +81,8 @@ def account(run, prior, indices, denominator):
     }
 
 
-def trace_rows(directory, cfg, rate, plans, workload, seed):
+def frozen_runs(directory, cfg, rate, plans):
+    """Replay each distinct setting once, keeping the full pre-window history."""
     trace = load_trace(directory)
     with (directory / "trains.csv").open(newline="") as stream:
         kinds = [
@@ -91,8 +92,13 @@ def trace_rows(directory, cfg, rate, plans, workload, seed):
     for choices in plans.values():
         for policy in choices:
             if policy not in runs:
-                run = replay(trace, policy, sampler_config(cfg, rate, policy))
-                runs[policy] = (run, prior_errors(run))
+                runs[policy] = replay(trace, policy, sampler_config(cfg, rate, policy))
+    return trace, kinds, runs
+
+
+def trace_rows(directory, cfg, rate, plans, workload, seed):
+    trace, kinds, runs = frozen_runs(directory, cfg, rate, plans)
+    prior = {p: prior_errors(run) for p, run in runs.items()}
     for crossing, _, window in event_windows(
         trace.bottleneck, cfg["queue"], (50,), include_same_us=True
     ):
@@ -109,7 +115,7 @@ def trace_rows(directory, cfg, rate, plans, workload, seed):
                 **changes(trace.bottleneck, indices),
             }
             metrics = {
-                p: account(*pair, indices, len(window)) for p, pair in runs.items()
+                p: account(run, prior[p], indices, len(window)) for p, run in runs.items()
             }
             for mode in MODES:
                 row = {"mode": mode, **keys}
@@ -124,12 +130,12 @@ def trace_rows(directory, cfg, rate, plans, workload, seed):
                 yield row
 
 
-def collect(source, cfg, rate, frozen, workload):
+def collect(source, cfg, rate, frozen, workload, row_factory):
     plans = {(m, f): frozen[m + "-1.00", f] for m in MODES for f in FAMILIES}
     return [
         row
         for seed in WORKLOADS[workload][1]
-        for row in trace_rows(
+        for row in row_factory(
             source / str(rate) / f"test-{seed}", cfg, rate, plans, workload, seed
         )
     ]
@@ -164,7 +170,7 @@ def check_scores(folder, rows):
         raise ValueError(f"missing frozen score at {next(iter(scores))}")
 
 
-def extract(baselines, sources):
+def extract(baselines, sources, row_factory=trace_rows):
     jobs = {}
     with ProcessPoolExecutor(max_workers=9) as pool:
         for workload, source in sources.items():
@@ -172,11 +178,11 @@ def extract(baselines, sources):
             plans = load_plans(baselines / workload, cfg, grid_factory=grid)
             for rate in RATES:
                 jobs[workload, rate] = pool.submit(
-                    collect, source, cfg, rate, plans[rate], workload
+                    collect, source, cfg, rate, plans[rate], workload, row_factory
                 )
         for workload in sources:
             rows = [r for rate in RATES for r in jobs[workload, rate].result()]
-            check_scores(baselines / workload, rows)
+            check_scores(baselines / workload, (r for r in rows if r["segment"] in SEGMENTS))
             yield from rows
 
 

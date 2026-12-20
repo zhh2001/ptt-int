@@ -607,6 +607,25 @@ The analysis refits the model while holding out each entire seed and each entire
 - `coefficients.csv` contains full-data and fold-specific fits. `predictions.csv` contains held-out event gaps and estimates. `validation.csv` reports MAE and RMSE for those estimates.
 - The [plots](analysis/plot_applicability.py) show error contributions, report placement by state, and held-out performance.
 
+### Separate window coverage, queue variation and reversals
+
+The [variation analysis](analysis/variation.py) replays the same frozen 1% configurations on each full trace. It compares the primary 50 ms window with the last 50 departures before the same crossing. Both windows exclude the crossing packet and preserve earlier reports. The first included departure supplies the starting depth and its time before the crossing. Changing the window leaves the whole-run link overhead unchanged.
+
+```sh
+.venv/bin/python -m analysis.variation build/baselines-RUN_ID \
+    --holds build/calibration-RUN_ID --retune build/retune-RUN_ID \
+    --hybrid build/hybrid-RUN_ID
+python3 -m analysis.plot_variation build/variation-RUN_ID
+```
+
+At each departure, let U and D be the cumulative upward and downward changes in depth since the latest report, both measured as positive magnitudes. A report resets both to zero. The absolute error is `U + D - 2 min(U, D)`. The first two terms measure accumulated variation. The last term removes changes that cancel after a reversal. The MAE gap equals the depth-minus-predictive variation gap plus the predictive-minus-depth cancellation difference.
+
+- `windows.csv` and `window_means.csv` give per-event and weighted results. Age counts departures since the latest report. Cost is the percentage of original link bytes added over the entire run, including episodes without crossings.
+- `segments.csv` and `segment_means.csv` split the primary window at 25 and 10 ms. Each segment contributes to the full-window means, with raw report and departure counts. `intervals.csv` includes the paired gap in each window and segment. The shift subtracts the 50 ms gap from the 50-departure gap for each event.
+- `tails.csv` reports underestimation and overestimation probabilities at each positive integer threshold k, both for errors of at least k packets and for errors of exactly k packets. The exact contribution multiplies the depth-minus-predictive probability difference at exactly k by k. Summing these contributions recovers the MAE gap. `tail_intervals.csv` gives pointwise 95% intervals for each contribution.
+
+The [plots](analysis/plot_variation.py) use whole-run mixtures. Both deployment modes use the same event and workload weights as the baseline comparison. Intervals use 5,000 paired bootstrap draws of complete seeds within workloads.
+
 ### Accelerate WATCH entry after a sudden queue increase
 
 The optional `fast_watch` switch adds one condition to the normal QUIET update. The existing near projection and actual depth retain BURST priority. Otherwise, the sampler enters WATCH when either the EWMA far projection reaches the event threshold or the current depth plus the far horizon times the latest positive depth increment reaches it. The increment uses the previous epoch depth, with the same gap and idle resets as the EWMA. The extra condition cannot extend WATCH or interrupt recovery. The packet still carries the EWMA far projection.
