@@ -635,6 +635,24 @@ The analysis freezes all plans before replaying the same 72 test traces. Each wo
 
 The first 40 ms exclude the final 10 ms of the pre-crossing window. Both `early_under` and its QUIET component `quiet_under` divide the sum of positive actual-minus-reconstructed depth differences by the full 50 ms dequeue count. The fields `early` and `last10` sum to `mae50`. The separate `mae10` uses only the last 10 ms of dequeues. The field `miss` charges both links' telemetry bytes on episodes that stay below the crossing threshold as a percentage of all original traffic bytes.
 
+### Separate fast WATCH entry from parameter selection
+
+The [two-way ablation](analysis/watch_ablation.py) reads the completed fast WATCH comparison and the same three T1 test collections. It replays both triggers at both sets of frozen 1% settings. The primary intervention enables fast WATCH at the original predictive settings. The reverse intervention disables it at the settings selected for fast WATCH. Each pair keeps the same horizons, change thresholds, and whole-run probabilities. A trigger change can move the test overhead away from 1%.
+
+```sh
+.venv/bin/python -m analysis.watch_ablation build/fast-watch-RUN_ID \
+    --holds build/calibration-RUN_ID --retune build/retune-RUN_ID \
+    --hybrid build/hybrid-RUN_ID
+python3 -m analysis.plot_watch_ablation build/watch-ablation-RUN_ID
+```
+
+The suffix after `/` in each plan identifies the source of its parameters. The `family` column identifies the active trigger. In both fields, `gated` denotes the original predictor and `fast` enables the extra QUIET-to-WATCH condition. All configurations and mixture probabilities come from the previous comparison. No tuning runs are needed.
+
+- `summary.csv` reports absolute results for all four combinations in each deployment mode. Byte counts sum traffic patterns within a run before averaging runs. The workload subdirectories retain per-pattern counts.
+- `trigger.csv` reports fast WATCH on minus off for each fixed parameter source. A negative MAE change indicates better reconstruction with fast WATCH. A positive byte change indicates additional overhead.
+- `parameters.csv` reports the change from original parameters to fast WATCH parameters at each fixed trigger. For mixtures, the parameter choice includes the probabilities.
+- The [figures](analysis/plot_watch_ablation.py) show both comparisons, the first 40 ms underestimation contribution, final 10 ms MAE, and additional bytes in crossing and noncrossing episodes. Intervals use 5,000 paired bootstrap resamples of complete seeds within workloads.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

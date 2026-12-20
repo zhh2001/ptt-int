@@ -125,6 +125,7 @@ def score(run, trains, queue, original_bytes):
     return {
         kind: {
             "cost": scale * cost[kind],
+            "extra_bytes": cost[kind],
             "miss": scale * miss[kind],
             "miss_bytes": miss[kind],
             **{k: fmean(row[k] for row in rows) for k in rows[0]},
@@ -163,7 +164,8 @@ def collect(source, cfg, rate, plans, seeds, kinds):
     return rows
 
 
-def compare(root, sources):
+def evaluate(root, sources, pairs):
+    """Replay the plans already written for each workload."""
     scores = {}
     with ProcessPoolExecutor(max_workers=9) as pool:
         jobs = {}
@@ -178,8 +180,13 @@ def compare(root, sources):
         for workload, (_, seeds, kinds) in WORKLOADS.items():
             rows = [r for rate in RATES for r in jobs[workload, rate].result()]
             rows.extend(list(pooled(rows)))
-            write_tables(root / workload, rows, seeds, PAIRS, kinds)
+            write_tables(root / workload, rows, seeds, pairs, kinds)
             scores[workload] = rows
+    return scores
+
+
+def compare(root, sources):
+    scores = evaluate(root, sources, PAIRS)
     means, gaps = aggregate(
         scores,
         reference_family="fast",
