@@ -607,6 +607,22 @@ The analysis refits the model while holding out each entire seed and each entire
 - `coefficients.csv` contains full-data and fold-specific fits. `predictions.csv` contains held-out event gaps and estimates. `validation.csv` reports MAE and RMSE for those estimates.
 - The [plots](analysis/plot_applicability.py) show error contributions, report placement by state, and held-out performance.
 
+### Measure the value of one report
+
+The [report removal analysis](analysis/report_value.py) uses the same 1% whole-run mixtures and 50 ms event windows.
+
+```sh
+.venv/bin/python -m analysis.report_value build/baselines-RUN_ID \
+    --holds build/calibration-RUN_ID --retune build/retune-RUN_ID \
+    --hybrid build/hybrid-RUN_ID
+```
+
+Remove one bottleneck report at a time, keeping all other report positions fixed. The collector reuses the preceding report, which can predate the window, until the next report or the end of the window. The initial report has no predecessor and is excluded. A positive gain means keeping the report reduces MAE. A reversal can make the earlier value more accurate on later departures.
+
+For a change from depth A to B, let d be the absolute change. Project each later depth onto the segment from A to B and let z be the distance from A to that projection. The signed saving at this departure is `2z - d`. The analysis checks this sum against the direct change in absolute error for each report. The `instances` column counts the report removals across all selected configurations before probability weighting.
+
+`events.csv` gives each eligible report equal weight within its event and configuration. The columns `beneficial`, `neutral` and `harmful` give the fractions of reports that reduce, preserve or increase error. The columns `immediate` and `later` give the mean contributions to 50 ms MAE saved at the report and afterward. Their sum is the mean gain from keeping one report. The analysis applies the frozen probabilities to these event means. `summary.csv` uses the same pattern, rate, seed and workload weights as the baseline comparison.
+
 ### Separate window coverage, queue variation and reversals
 
 The [variation analysis](analysis/variation.py) replays the same frozen 1% configurations on each full trace. It compares the primary 50 ms window with the last 50 departures before the same crossing. Both windows exclude the crossing packet and preserve earlier reports. The first included departure supplies the starting depth and its time before the crossing. Changing the window leaves the whole-run link overhead unchanged.
