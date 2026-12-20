@@ -37,6 +37,11 @@ def online_policy(cfg):
         c = cfg["change"]
         args = (*horizons, c["quiet_packets"], c["watch_packets"])
         if "low_fall_packets" in c:
+            if "burst_depth" in cfg:
+                w, b = cfg["watch_depth"], cfg["burst_depth"]
+                name = "ratefloor" if c.get("watch_at_release") else "ratelevel"
+                return Policy(name, (w["packets"], b["packets"], *args[2:],
+                                     c["low_fall_packets"], w["rule"], b["rule"]))
             if c.get("fast_watch"):
                 return Policy("fast", (*args, c["low_fall_packets"]))
             if "watch_depth" in cfg and not c.get("watch_at_release"):
@@ -92,13 +97,18 @@ class Sampler:
     """One sampler per switch egress. The comparison workload fits two records."""
 
     def __init__(self, policy, cfg, *, port=None):
+        # Explicit depth policies carry their own thresholds. Counterfactual
+        # samplers must not inherit the deployed policy's triggers.
+        if "watch_depth" in cfg and (
+            policy.name in ("ratelevel", "ratefloor", "hybrid") or policy != online_policy(cfg)
+        ):
+            cfg = cfg.copy()
+            del cfg["watch_depth"]
+            cfg.pop("burst_depth", None)
         if policy.name == "hybrid":
             near, depth, quiet, watch, fall, rule = policy.args
             cfg = dict(cfg, watch_depth={"packets": depth, "rule": rule})
             policy = Policy("gated", (near, cfg["predictor"]["far_horizon"], quiet, watch, fall))
-        elif "watch_depth" in cfg and policy != online_policy(cfg):
-            cfg = cfg.copy()
-            del cfg["watch_depth"]
         if policy.name in ("ratelevel", "ratefloor"):
             policy = level_policy(policy, cfg, port)
         self.policy = policy

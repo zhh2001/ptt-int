@@ -697,6 +697,27 @@ The [five-family comparison](#compare-five-sampling-families-across-workloads) s
 
 `seeds.csv` and `summary.csv` report MAE in packets and overhead as a percentage of original link bytes. The upstream charge covers both links. The downstream charge counts only incremental bytes. Fields ending in `_zero` give each port's contribution when its observed queue is empty. Each feasible workload and rate combination has equal weight. Control values use the same subset of runs. At the 1% target, `differences.csv` subtracts the named reference from each replay and gives pointwise 95% intervals from 5,000 paired bootstrap draws of complete seeds within workloads. The [plots](analysis/plot_lint.py) separate arithmetic precision, decoder changes and budget comparisons.
 
+### Deploy predictive and rate-aware depth sampling in pairs
+
+The [online experiment](experiments/online.py) freezes the `single-1.00` settings from the five-family comparison. Each setting minimized 50 ms MAE under a 1% tuning cap for its workload and rate. Test overhead is measured separately for each deployment.
+
+The depth sampler adds `burst_depth` alongside `watch_depth`. Both sections accept `packets` and an independent `rule` of `depth`, `delay`, or `margin`. The generator checks that WATCH does not exceed BURST at the reference rate and after scaling on the selected port. On a normal update, reaching the BURST depth takes priority over WATCH. The packet still carries the far projection. Omitting `burst_depth` preserves predictive BURST.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.online build/baselines-RUN_ID
+.venv/bin/python -m analysis.online build/online-RUN_ID
+python3 -m analysis.plot_online build/online-analysis-RUN_ID
+```
+
+The runner compiles eight P4 configurations and records the settings and order in `policies.csv` and `schedule.csv`. Controlled queues use seeds 271 through 278 and random UDP batches use 281 through 288. Each seed runs at 500 and 2,000 packets/s. The 32 pairs run in random order. Within a pair, the two deployments use the same packet schedule in separate T1 networks. Each sampler runs first on four seeds per workload and rate. To resume an interrupted collection, run `sudo .venv/bin/python -B -m experiments.online build/online-RUN_ID --collect`.
+
+The [analysis](analysis/online.py) scores the received reports on each deployment's own dequeue trace. It checks both hops and total telemetry bytes against replay, then replays the other sampler on the same trace. The main outcome is pre-crossing 50 ms MAE, averaged over events within each traffic pattern and then equally over patterns. The 10 and 25 ms windows use the same crossings. Link overhead includes all packets on both monitored links.
+
+- `events.csv` and `scores.csv` identify the deployed sampler and the sampler being scored. Rows with matching names use the measurements.
+- `pairs.csv` and `summary.csv` give depth minus predictive gaps in packets or percentage points. The deployed gap compares separate runs. The fixed-trace gap averages the two within-trace gaps. Their difference includes variation between runs. Crossing counts and columns ending in `_deployed` always describe the actual deployments.
+- `shifts.csv` subtracts each seed's 500 packets/s gap from its 2,000 packets/s gap. The [figures](analysis/plot_online.py) show pointwise 95% intervals from 5,000 paired bootstrap draws of complete seeds within workloads.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

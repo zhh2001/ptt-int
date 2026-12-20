@@ -12,11 +12,13 @@ def port_config(cfg, switch_id, egress_port):
         predictor = dict(cfg["predictor"], epoch_us=override["epoch_us"])
         if "near_horizon" in override:
             predictor.update(near_horizon=override["near_horizon"], far_horizon=override["far_horizon"])
-        if "watch_depth" in cfg:
-            w = cfg["watch_depth"]
+        for section in ("watch_depth", "burst_depth"):
+            if section not in cfg:
+                continue
+            w = cfg[section]
             depth = rate_threshold(w["packets"], w["rule"], cfg["queue"]["event_threshold_packets"],
                                    cfg["predictor"]["epoch_us"], override["epoch_us"])
-            cfg = dict(cfg, watch_depth=dict(w, packets=depth))
+            cfg = {**cfg, section: dict(w, packets=depth)}
         return dict(cfg, predictor=predictor)
     return cfg
 
@@ -59,6 +61,8 @@ class Port:
                 watch, burst = fixed if fixed is not None else (None, None)
                 if fixed is None and "watch_depth" in cfg:
                     watch = cfg["watch_depth"]["packets"]
+                    if "burst_depth" in cfg:
+                        burst = cfg["burst_depth"]["packets"]
                 enter_burst = (q >= threshold or near >= threshold) if burst is None else q >= burst
                 enter_watch = far >= threshold if watch is None else q >= watch
                 if watch is None and self.state == 0 and cfg.get("change", {}).get("fast_watch"):

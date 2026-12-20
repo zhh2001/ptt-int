@@ -30,7 +30,14 @@ def candidates(cfg):
 def sampler_config(cfg, rate, policy):
     """Preserve the nominal far span at the reference rate as a lower bound."""
     local = normalized_config(cfg, rate)
+    if policy.name == "ratelevel":
+        watch, burst, quiet, rise, fall, w_rule, b_rule = policy.args
+        local["watch_depth"] = {"packets": watch, "rule": w_rule}
+        local["burst_depth"] = {"packets": burst, "rule": b_rule}
+        local["change"] = {"quiet_packets": quiet, "watch_packets": rise, "low_fall_packets": fall}
     if policy.name in ("gated", "floor", "hybrid", "fast"):
+        local.pop("watch_depth", None)
+        local.pop("burst_depth", None)
         if policy.name == "hybrid":
             near, depth, quiet, watch, fall, rule = policy.args
             far = cfg["predictor"]["far_horizon"]

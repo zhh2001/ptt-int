@@ -55,15 +55,17 @@ def parameters(cfg):
         schema = dict(schema, port_epoch=fields)
     if isinstance(cfg, dict) and "watch_depth" in cfg:
         schema = dict(schema, watch_depth={"packets", "rule"})
+        if "burst_depth" in cfg:
+            schema = dict(schema, burst_depth={"packets", "rule"})
     if not isinstance(cfg, dict) or set(cfg) != set(schema):
         raise ValueError("configuration sections must match the default schema")
     for section, keys in schema.items():
         values = cfg[section]
         if not isinstance(values, dict) or set(values) != keys:
             raise ValueError(f"{section}: expected keys {sorted(keys)}")
-        if section == "watch_depth":
+        if section in ("watch_depth", "burst_depth"):
             if type(values["packets"]) is not int or values["rule"] not in ("depth", "delay", "margin"):
-                raise ValueError("watch_depth requires integer packets and a depth, delay or margin rule")
+                raise ValueError(f"{section} requires integer packets and a depth, delay or margin rule")
             continue
         flags = {"watch_at_release", "fast_watch"}
         for flag in flags.intersection(values):
@@ -119,15 +121,22 @@ def parameters(cfg):
             extra["PORT_NEAR_SHIFT"], extra["PORT_FAR_SHIFT"] = horizon_shifts(override)
         extra.update(PORT_EPOCH_SWITCH=override["switch_id"], PORT_EPOCH_PORT=override["egress_port"],
                      PORT_EPOCH_US=interval, PORT_GAP_RESET_US=port_gap)
-    if "watch_depth" in cfg:
-        w = cfg["watch_depth"]
+    for section in ("watch_depth", "burst_depth"):
+        if section not in cfg:
+            continue
+        w = cfg[section]
+        macro = section.upper()
         if not 1 <= w["packets"] <= q["event_threshold_packets"]:
-            raise ValueError("WATCH depth must lie between one packet and the event threshold")
-        extra["WATCH_DEPTH"] = w["packets"]
+            raise ValueError(f"{section} must lie between one packet and the event threshold")
+        extra[macro] = w["packets"]
         if "port_epoch" in cfg:
-            extra["PORT_WATCH_DEPTH"] = rate_threshold(
+            extra["PORT_" + macro] = rate_threshold(
                 w["packets"], w["rule"], q["event_threshold_packets"], epoch, cfg["port_epoch"]["epoch_us"]
             )
+    for prefix in ("", "PORT_"):
+        burst = extra.get(prefix + "BURST_DEPTH")
+        if burst is not None and extra[prefix + "WATCH_DEPTH"] > burst:
+            raise ValueError("WATCH depth must not exceed BURST depth")
     return {
         **extra,
         "Q_CAP": q["capacity_packets"], "Q_EVENT": q["event_threshold_packets"],

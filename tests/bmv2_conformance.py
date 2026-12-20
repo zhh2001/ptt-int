@@ -442,6 +442,31 @@ class ConformanceTests(unittest.TestCase):
                 finally:
                     self.sw, self.cfg = old_sw, old_cfg
 
+    def test_rate_scaled_depth_pair_ignores_projections_and_recovers(self):
+        cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
+        cfg["change"] = {"quiet_packets": 6, "watch_packets": 2, "low_fall_packets": 8}
+        cfg["watch_depth"] = {"packets": 56, "rule": "margin"}
+        cfg["burst_depth"] = {"packets": 72, "rule": "delay"}
+        cfg["port_epoch"] = {"switch_id": 1, "egress_port": 2, "epoch_us": 2500}
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "depth.yaml"
+            config.write_text(yaml.safe_dump(cfg))
+            old_sw, old_cfg = self.sw, self.cfg
+            with Switch(compile_adapter(d, config)) as sw:
+                self.sw, self.cfg = sw, cfg
+                try:
+                    # The scaled port has WATCH at 16 and BURST at 96.
+                    other = Port()
+                    for i, (q, state) in enumerate(((0, 0), (15, 0), (16, 1), (95, 1),
+                                                    (96, 2), (16, 2), (16, 2), (16, 1))):
+                        self.step(q, i * 2500, model=other, port=2)
+                        self.assertEqual(other.state, state)
+                    for i, (q, state) in enumerate(((0, 0), (55, 0), (56, 1), (71, 1), (72, 2))):
+                        self.step(q, i * 5000)
+                        self.assertEqual(self.model.state, state)
+                finally:
+                    self.sw, self.cfg = old_sw, old_cfg
+
     def test_instantaneous_watch_only_from_quiet(self):
         cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
         cfg["predictor"].update(near_horizon=1, far_horizon=16)

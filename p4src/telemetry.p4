@@ -55,6 +55,9 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
 #ifdef WATCH_DEPTH
             bit<32> watch_depth = WATCH_DEPTH;
 #endif
+#ifdef BURST_DEPTH
+            bit<32> burst_depth = BURST_DEPTH;
+#endif
             switch_id_reg.read(switch_id, 0);
 #ifdef PORT_EPOCH_US
             if (switch_id == PORT_EPOCH_SWITCH && eport == PORT_EPOCH_PORT) {
@@ -62,6 +65,9 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 gap_reset_us = PORT_GAP_RESET_US;
 #ifdef PORT_WATCH_DEPTH
                 watch_depth = PORT_WATCH_DEPTH;
+#endif
+#ifdef PORT_BURST_DEPTH
+                burst_depth = PORT_BURST_DEPTH;
 #endif
 #ifdef PORT_NEAR_SHIFT
                 near_shift = PORT_NEAR_SHIFT;
@@ -112,7 +118,11 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                                       + (delta << EWMA_DELTA_SHIFT);
                         near_q = q32 + (trend >> near_shift);
                         far_q = q32 + (trend >> far_shift);
+#ifdef BURST_DEPTH
+                        if (q32 >= burst_depth) {
+#else
                         if (q32 >= Q_EVENT || near_q >= Q_EVENT) {
+#endif
                             target = STATE_BURST;
 #ifdef WATCH_DEPTH
                         } else if (q32 >= watch_depth) {
