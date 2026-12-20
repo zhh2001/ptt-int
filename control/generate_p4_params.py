@@ -43,6 +43,8 @@ def parameters(cfg):
                 fields.add("low_fall_packets")
                 if "watch_at_release" in cfg["change"]:
                     fields.add("watch_at_release")
+                if "fast_watch" in cfg["change"]:
+                    fields.add("fast_watch")
             elif "fall_packets" in cfg["change"]:
                 fields.add("fall_packets")
         schema = dict(SCHEMA, change=fields)
@@ -63,9 +65,11 @@ def parameters(cfg):
             if type(values["packets"]) is not int or values["rule"] not in ("depth", "delay", "margin"):
                 raise ValueError("watch_depth requires integer packets and a depth, delay or margin rule")
             continue
-        if "watch_at_release" in values and type(values["watch_at_release"]) is not bool:
-            raise ValueError("watch_at_release must be a boolean")
-        if any(type(value) is not int for key, value in values.items() if key != "watch_at_release"):
+        flags = {"watch_at_release", "fast_watch"}
+        for flag in flags.intersection(values):
+            if type(values[flag]) is not bool:
+                raise ValueError(f"{flag} must be a boolean")
+        if any(type(value) is not int for key, value in values.items() if key not in flags):
             raise ValueError(f"{section}: parameters must be integers")
     q, p, f, s, t, pkt = (cfg[k] for k in SCHEMA)
     if not 0 <= q["release_threshold_packets"] < q["event_threshold_packets"] <= q["capacity_packets"] <= 0x7FFFF:
@@ -93,6 +97,10 @@ def parameters(cfg):
         extra = {"CHANGE_QUIET": quiet, "CHANGE_WATCH": watch}
         if cfg["change"].get("watch_at_release"):
             extra["CHANGE_WATCH_AT_RELEASE"] = 1
+        if cfg["change"].get("fast_watch"):
+            if "watch_depth" in cfg or cfg["change"].get("watch_at_release"):
+                raise ValueError("fast_watch requires predictive WATCH without a high-depth floor")
+            extra["FAST_WATCH"] = 1
         for key, macro in (("fall_packets", "CHANGE_FALL"), ("low_fall_packets", "CHANGE_LOW_FALL")):
             if key in cfg["change"]:
                 fall = cfg["change"][key]

@@ -37,6 +37,8 @@ def online_policy(cfg):
         c = cfg["change"]
         args = (*horizons, c["quiet_packets"], c["watch_packets"])
         if "low_fall_packets" in c:
+            if c.get("fast_watch"):
+                return Policy("fast", (*args, c["low_fall_packets"]))
             if "watch_depth" in cfg and not c.get("watch_at_release"):
                 w = cfg["watch_depth"]
                 return Policy(
@@ -116,6 +118,7 @@ class Sampler:
             "asym",
             "levelasym",
             "gated",
+            "fast",
             "levelgated",
             "floor",
             "levelfloor",
@@ -133,12 +136,14 @@ class Sampler:
                 if len(limits) == 3:
                     key = (
                         "low_fall_packets"
-                        if policy.name in ("gated", "levelgated", "floor", "levelfloor")
+                        if policy.name in ("gated", "levelgated", "floor", "levelfloor", "fast")
                         else "fall_packets"
                     )
                     self.cfg["change"][key] = limits[2]
                     if policy.name in ("floor", "levelfloor"):
                         self.cfg["change"]["watch_at_release"] = True
+                    if policy.name == "fast":
+                        self.cfg["change"]["fast_watch"] = True
 
         # A port-specific horizon overrides only the requested egress of the base policy.
         if port is not None:

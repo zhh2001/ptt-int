@@ -116,6 +116,10 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                             target = STATE_BURST;
 #ifdef WATCH_DEPTH
                         } else if (q32 >= watch_depth) {
+#elif defined(FAST_WATCH)
+                        } else if (far_q >= Q_EVENT ||
+                                   (state == STATE_QUIET &&
+                                    q32 + ((delta << 8) >> far_shift) >= Q_EVENT)) {
 #else
                         } else if (far_q >= Q_EVENT) {
 #endif

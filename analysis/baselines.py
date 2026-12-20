@@ -94,7 +94,7 @@ def evaluate(folder, source, seeds, kinds):
     return scores
 
 
-def aggregate(scores):
+def aggregate(scores, *, reference_family="gated", extra_metrics=None):
     """Weight workloads equally, keeping rates and patterns together within each seed."""
     data = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     rng = random.Random(2027)
@@ -113,11 +113,13 @@ def aggregate(scores):
             for seeds in groups.values()
         ]
         means.append(dict(**keys, **average(per_workload)))
-        if family == "gated":
+        if family == reference_family:
             continue
-        reference = data[plan, "gated"]
+        reference = data[plan, reference_family]
         metrics = ["mae50", "cost"]
-        if family == "ratelevel" and plan.endswith("-1.00"):
+        if extra_metrics is not None:
+            metrics.extend(extra_metrics)
+        elif family == "ratelevel" and plan.endswith("-1.00"):
             metrics.extend(["mae25", "mae10"])
         for metric in metrics:
             strata = []
@@ -127,7 +129,7 @@ def aggregate(scores):
                     - fmean(r[metric] for r in reference[workload][seed])
                     for seed, rows in groups[workload].items()
                 }
-                if metric in ("mae25", "mae10"):
+                if extra_metrics is not None or metric in ("mae25", "mae10"):
                     _, gap, low, high = bootstrap_interval(list(deltas.values()))
                     gaps.append(
                         dict(

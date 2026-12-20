@@ -442,6 +442,39 @@ class ConformanceTests(unittest.TestCase):
                 finally:
                     self.sw, self.cfg = old_sw, old_cfg
 
+    def test_instantaneous_watch_only_from_quiet(self):
+        cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
+        cfg["predictor"].update(near_horizon=1, far_horizon=16)
+        cfg["change"] = {"quiet_packets": 8, "watch_packets": 2,
+                         "low_fall_packets": 8, "fast_watch": True}
+        cfg["port_epoch"] = {"switch_id": 1, "egress_port": 2, "epoch_us": 2500,
+                             "near_horizon": 1, "far_horizon": 32}
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "fast.yaml"
+            config.write_text(yaml.safe_dump(cfg))
+            old_sw, old_cfg = self.sw, self.cfg
+            with Switch(compile_adapter(d, config)) as sw:
+                self.sw, self.cfg = sw, cfg
+                try:
+                    other = Port()
+                    for q, now in ((0, 0), (3, 2500)):
+                        self.step(q, now)
+                        self.step(q, now, model=other, port=2)
+                    self.assertEqual((self.model.state, other.state), (0, 1))
+                    # The instantaneous projection reaches 102, but the header carries 30.
+                    self.assertTrue(self.step(6, 5000)[0])
+                    self.assertEqual((self.model.state, self.model.trend_q8), (1, 384))
+                    # A second fast rise cannot restart recovery while in WATCH.
+                    self.step(12, 10000)
+                    self.assertEqual(self.model.recovery_count, 1)
+                    self.step(12, 15000)
+                    self.step(12, 20000)
+                    self.assertEqual(self.model.state, 0)
+                    self.step(90, 25000)
+                    self.assertEqual(self.model.state, 2)
+                finally:
+                    self.sw, self.cfg = old_sw, old_cfg
+
     def test_alternate_configuration_is_executed(self):
         cfg = copy.deepcopy(self.cfg)
         cfg["predictor"].update(epoch_us=1000, ewma_alpha_shift=3, near_horizon=4, far_horizon=16)

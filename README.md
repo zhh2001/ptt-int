@@ -607,6 +607,34 @@ The analysis refits the model while holding out each entire seed and each entire
 - `coefficients.csv` contains full-data and fold-specific fits. `predictions.csv` contains held-out event gaps and estimates. `validation.csv` reports MAE and RMSE for those estimates.
 - The [plots](analysis/plot_applicability.py) show error contributions, report placement by state, and held-out performance.
 
+### Accelerate WATCH entry after a sudden queue increase
+
+The optional `fast_watch` switch adds one condition to the normal QUIET update. The existing near projection and actual depth retain BURST priority. Otherwise, the sampler enters WATCH when either the EWMA far projection reaches the event threshold or the current depth plus the far horizon times the latest positive depth increment reaches it. The increment uses the previous epoch depth, with the same gap and idle resets as the EWMA. The extra condition cannot extend WATCH or interrupt recovery. The packet still carries the EWMA far projection.
+
+To enable this variant, replace the `change` section in [the change-sampling configuration](config/change.yaml) with the example below. The experiment disables the high-depth floor and uses predictive WATCH on both switches. The [P4 control](p4src/telemetry.p4) reuses the existing registers and port-specific horizon shifts.
+
+```yaml
+change:
+  quiet_packets: 8
+  watch_packets: 2
+  low_fall_packets: 8
+  fast_watch: true
+```
+
+The [experiment](analysis/fast_watch.py) reuses the three tuning and test collections from the baseline comparison. It selects from the same 40 predictive configurations at each workload and rate, matching 1% expected tuning overhead for whole-run mixtures and applying a 1% tuning cap for single configurations. The original predictive and rate-aware depth configurations and probabilities come from the baseline plans.
+
+```sh
+.venv/bin/python -m analysis.fast_watch build/baselines-RUN_ID \
+    --holds build/calibration-RUN_ID --fanin build/fanin-RUN_ID \
+    --retune build/retune-RUN_ID --batches build/batches-RUN_ID \
+    --hybrid build/hybrid-RUN_ID --workers 9
+python3 -m analysis.plot_fast_watch build/fast-watch-RUN_ID
+```
+
+The analysis freezes all plans before replaying the same 72 test traces. Each workload directory records the selected settings and paired results by rate and traffic pattern. The top-level `summary.csv` gives equal weight to the three workloads. In `differences.csv`, each estimate subtracts fast WATCH from the indicated control. The [figures](analysis/plot_fast_watch.py) report paired 95% intervals from 5,000 bootstrap resamples of complete seeds within workloads.
+
+The first 40 ms exclude the final 10 ms of the pre-crossing window. Both `early_under` and its QUIET component `quiet_under` divide the sum of positive actual-minus-reconstructed depth differences by the full 50 ms dequeue count. The fields `early` and `last10` sum to `mae50`. The separate `mae10` uses only the last 10 ms of dequeues. The field `miss` charges both links' telemetry bytes on episodes that stay below the crossing threshold as a percentage of all original traffic bytes.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

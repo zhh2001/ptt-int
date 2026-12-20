@@ -49,8 +49,9 @@ class Port:
                 self.prev_q = q
             else:
                 divisor = 2 ** p["ewma_alpha_shift"]
+                delta = max(q - self.prev_q, 0)
                 self.trend_q8 = (self.trend_q8 - self.trend_q8 // divisor
-                                 + max(q - self.prev_q, 0) * (256 // divisor))
+                                 + delta * (256 // divisor))
                 near = q + p["near_horizon"] * self.trend_q8 // 256
                 far = q + p["far_horizon"] * self.trend_q8 // 256
                 threshold = cfg["queue"]["event_threshold_packets"]
@@ -60,6 +61,8 @@ class Port:
                     watch = cfg["watch_depth"]["packets"]
                 enter_burst = (q >= threshold or near >= threshold) if burst is None else q >= burst
                 enter_watch = far >= threshold if watch is None else q >= watch
+                if watch is None and self.state == 0 and cfg.get("change", {}).get("fast_watch"):
+                    enter_watch |= q + p["far_horizon"] * delta >= threshold
                 target = 2 if enter_burst else (1 if enter_watch else 0)
                 if target >= self.state:
                     self.state, self.recovery_count = target, 0
