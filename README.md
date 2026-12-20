@@ -672,6 +672,31 @@ The suffix after `/` in each plan identifies the source of its parameters. The `
 - `parameters.csv` reports the change from original parameters to fast WATCH parameters at each fixed trigger. For mixtures, the parameter choice includes the probabilities.
 - The [figures](analysis/plot_watch_ablation.py) show both comparisons, the first 40 ms underestimation contribution, final 10 ms MAE, and additional bytes in crossing and noncrossing episodes. Intervals use 5,000 paired bootstrap resamples of complete seeds within workloads.
 
+### Compare queue reconstruction with LINT
+
+The [LINT replay](analysis/lint.py) applies [Chowdhury et al., Algorithm 1 and Section III-B](https://dl.ifip.org/db/conf/im/im2021/211967.pdf#page=4) separately at each T1 egress for queue depth. Each port reports its first observation and uses that depth to initialize both EWMAs. For each later departure, the device updates its EWMA D with the observed depth. It reports the depth when `abs(D - C) > delta * D` or the T1 silence limit of 100 ms is reached. The collector EWMA C advances only on reports. Both decoders use the raw depth on reported packets. They fill missing values with C or with the last reported depth.
+
+```sh
+.venv/bin/python -m analysis.lint build/baselines-RUN_ID \
+    --holds build/calibration-RUN_ID \
+    --fanin build/fanin-RUN_ID --retune build/retune-RUN_ID \
+    --batches build/batches-RUN_ID --hybrid build/hybrid-RUN_ID \
+    --workers 9
+python3 -m analysis.plot_lint build/lint-RUN_ID
+```
+
+All policies use the T1 record format and two-link accounting. Each complete replay precedes probability weighting. The primary calculation uses floating-point EWMAs.
+
+- `published` uses alpha 1/2 and six powers of two for delta from 1/64 through 1/2. The `q8` and `integer` sensitivity checks reuse these settings and round each EWMA update down to multiples of 1/256 or one packet, respectively. The relative comparison retains the exact dyadic threshold.
+- `extended` searches alpha in {1/2, 1/4, 1/8, 1/16} and delta in steps of 1/256 from 1/256 through 1. At delta 1, an upward deviation alone cannot trigger a report.
+- `floor` is a separate adaptation. It replaces the threshold with `max(delta * D, epsilon)`, using the same four alpha values, the six published delta values and epsilon from 0.25 to 4 packets in steps of 0.25.
+
+The [five-family comparison](#compare-five-sampling-families-across-workloads) supplies frozen predictive and depth scores. The new search uses the same calibration and test splits, five budgets and primary 50 ms objective. For each grid, `ewma` optimizes the reported-stream EWMA decoder. The `frozen` rows score last-value reconstruction with those same reports. The `hold` rows select settings independently for last-value reconstruction. The 10 and 25 ms scores reuse the selections.
+
+`tuning.csv`, `ranges.csv` and `plans.csv` record candidate scores, attainable costs and frozen selections. Mixtures use targets on the efficient frontier. Single settings use the lowest tuning error within the cap. Infeasible targets are omitted. The minimum-cost tuning endpoint and all six published settings are also evaluated at their achieved costs.
+
+`seeds.csv` and `summary.csv` report MAE in packets and overhead as a percentage of original link bytes. The upstream charge covers both links. The downstream charge counts only incremental bytes. Fields ending in `_zero` give each port's contribution when its observed queue is empty. Each feasible workload and rate combination has equal weight. Control values use the same subset of runs. At the 1% target, `differences.csv` subtracts the named reference from each replay and gives pointwise 95% intervals from 5,000 paired bootstrap draws of complete seeds within workloads. The [plots](analysis/plot_lint.py) separate arithmetic precision, decoder changes and budget comparisons.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
