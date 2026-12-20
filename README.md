@@ -616,6 +616,7 @@ The [variation analysis](analysis/variation.py) replays the same frozen 1% confi
     --holds build/calibration-RUN_ID --retune build/retune-RUN_ID \
     --hybrid build/hybrid-RUN_ID
 python3 -m analysis.plot_variation build/variation-RUN_ID
+python3 -m analysis.plot_timing build/baselines-RUN_ID build/variation-RUN_ID
 ```
 
 At each departure, let U and D be the cumulative upward and downward changes in depth since the latest report, both measured as positive magnitudes. A report resets both to zero. The absolute error is `U + D - 2 min(U, D)`. The first two terms measure accumulated variation. The last term removes changes that cancel after a reversal. The MAE gap equals the depth-minus-predictive variation gap plus the predictive-minus-depth cancellation difference.
@@ -625,6 +626,8 @@ At each departure, let U and D be the cumulative upward and downward changes in 
 - `tails.csv` reports underestimation and overestimation probabilities at each positive integer threshold k, both for errors of at least k packets and for errors of exactly k packets. The exact contribution multiplies the depth-minus-predictive probability difference at exactly k by k. Summing these contributions recovers the MAE gap. `tail_intervals.csv` gives pointwise 95% intervals for each contribution.
 
 The [plots](analysis/plot_variation.py) use whole-run mixtures. Both deployment modes use the same event and workload weights as the baseline comparison. Intervals use 5,000 paired bootstrap draws of complete seeds within workloads.
+
+The [timing comparison](analysis/plot_timing.py) writes `timing.pdf` and `timing.png` to the variation directory. Use the baseline run that supplied its frozen plans. The left panel scores the final 50, 25, or 10 ms using each window's own departure count. The right panel divides errors in three disjoint intervals by the full 50 ms departure count. Only the contributions on the right add up to the 50 ms gap. Positive values indicate lower error for predictive sampling.
 
 ### Accelerate WATCH entry after a sudden queue increase
 
