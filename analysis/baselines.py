@@ -94,13 +94,13 @@ def evaluate(folder, source, seeds, kinds):
     return scores
 
 
-def aggregate(scores, *, reference_family="gated", extra_metrics=None):
+def aggregate(scores, *, reference_family="gated", extra_metrics=None, test_seeds=None):
     """Weight workloads equally, keeping rates and patterns together within each seed."""
     data = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     rng = random.Random(2027)
     draws = {}
     for workload, rows in scores.items():
-        seeds = WORKLOADS[workload][1]
+        seeds = WORKLOADS[workload][1] if test_seeds is None else test_seeds[workload]
         draws[workload] = [rng.choices(seeds, k=len(seeds)) for _ in range(5000)]
         for r in rows:
             if r["service_pps"] == "all":

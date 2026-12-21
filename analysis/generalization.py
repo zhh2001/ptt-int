@@ -61,8 +61,13 @@ def pattern_metrics(events, trains, original_bytes, threshold):
     }
 
 
-def collect(root, rate, cfg, plans, seeds=SEEDS, kinds=tuple(PATTERNS), source=None):
-    folder = (source or root) / str(rate)
+def collect(
+    root, rate, cfg, plans, seeds=SEEDS, kinds=tuple(PATTERNS), source=None, *, deployment=None
+):
+    relative = Path(str(rate))
+    if deployment is not None:
+        relative /= deployment
+    folder = (source or root) / relative
     deployed = yaml.safe_load((folder / "config.yaml").read_text())
     online = online_policy(deployed)
     cap = plans.get(("cap-1.0", "floor"))
@@ -119,7 +124,7 @@ def collect(root, rate, cfg, plans, seeds=SEEDS, kinds=tuple(PATTERNS), source=N
                     )
                 )
     for name, rows in logs.items():
-        write_csv(root / str(rate) / f"{name}.csv", rows)
+        write_csv(root / relative / f"{name}.csv", rows)
     return scores
 
 

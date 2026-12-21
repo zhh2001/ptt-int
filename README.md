@@ -600,6 +600,28 @@ Plan names end with the tuning window in milliseconds. For each workload and ser
 
 The command prints its output directory under `build/`. Each workload has `tuning.csv`, frozen choices and probabilities in `plans.csv`, and paired test results in `seeds.csv`. In `summary.csv`, `penalty50` subtracts the 50 ms MAE of the corresponding 50 ms selection from the current plan's 50 ms MAE. The same rule applies to `penalty25` and `penalty10`. Tie checks use the original cap or single selection as the reference. `differences.csv` reports depth minus predictive estimates and paired seed intervals. Reported test costs can differ from the tuning targets.
 
+### Tune one history for both 50 ms and 10 ms queries
+
+The [joint experiment](experiments/joint.py) reads the three `tuning.csv` files from a completed window comparison. It freezes the choices for every query mix, compiles the online settings and collects 72 new T1 traces. Run it with the T1 prerequisites above. The first line gives the output directory.
+
+```sh
+.venv/bin/python -m experiments.joint build/window-tuning-RUN_ID
+.venv/bin/python -m analysis.joint build/joint-RUN_ID --workers 6
+python3 -m analysis.plot_joint build/joint-RUN_ID
+```
+
+The [analysis](analysis/joint.py) minimizes `(1 - w) * MAE50 + w * MAE10` using the same reports for both windows. The suffix in `matched-50` denotes **50% short queries**, the primary comparison. The result files also report this percentage as `short_query_pct`. Short-query shares range from 0% through 100% in steps of 10 percentage points. Each workload and rate keeps its common expected cost from the window comparison. The `cap` mixtures and `single` settings retain the 1% tuning cap.
+
+| Workload | New test seeds | Rates (packets/s) |
+|---|---|---|
+| Controlled queues | 291 through 298 | 500, 1,000, 2,000 |
+| UDP fan-in | 301 through 308 | 500, 1,000, 2,000 |
+| Random UDP batches | 311 through 318 | 500, 1,000, 2,000 |
+
+For each workload and rate, four seeds run the predictive `single-50` setting and four run the depth `single-50` setting. The schedule randomizes these assignments and run order. The analysis checks the active setting against the capture and replays both families on every departure trace. To resume an interrupted collection after all pipelines have been built, run `sudo .venv/bin/python -B -m experiments.joint build/joint-RUN_ID --collect` with the original run directory.
+
+`conditions.csv` reports errors, overhead and crossing counts by workload and rate. `summary.csv` weights workloads equally. The `joint` score uses one selected history. The `separate` reference weights the 50 ms error of the 0% selection and the 10 ms error of the 100% selection. It assumes a different history for each query. The `extra` column subtracts that reference from the joint score. Test values can be negative because each setting minimizes tuning loss. `differences.csv` reports depth minus predictive estimates with 5,000 paired bootstrap draws of whole seeds within each workload. The [plot](analysis/plot_joint.py) uses the matched comparisons and exports `joint.pdf` and `joint.png`. Run the plotting command with a Python interpreter that has Matplotlib and access to Times New Roman.
+
 ### Explain when prediction improves reconstruction
 
 The [event analysis](analysis/applicability.py) reuses the frozen 1% whole-run mixtures and single settings for predictive and rate-aware depth sampling. Supply the baseline comparison directory and the three original test collections.

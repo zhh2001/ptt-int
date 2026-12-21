@@ -50,15 +50,17 @@ def schedule():
             }
 
 
-def prepare(baselines, root):
+def prepare(
+    baselines, root, *, traffic=TRAFFIC, rates=RATES, plan="single-1.00", runs=None
+):
     cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
-    write_csv(root / "schedule.csv", schedule())
+    write_csv(root / "schedule.csv", schedule() if runs is None else runs)
     records = []
-    for name in TRAFFIC:
+    for name in traffic:
         plans = load_plans(baselines / name, cfg, grid_factory=grid)
-        for rate in RATES:
+        for rate in rates:
             for family in FAMILIES:
-                choices = plans[rate]["single-1.00", family]
+                choices = plans[rate][plan, family]
                 if list(choices.values()) != [1.0]:
                     raise ValueError("expected one frozen configuration per deployment")
                 policy = next(iter(choices))
@@ -80,7 +82,7 @@ def prepare(baselines, root):
     write_csv(root / "policies.csv", records)
 
 
-def deploy(root):
+def deploy(root, *, traffic=TRAFFIC):
     with (root / "schedule.csv").open(newline="") as stream:
         for row in csv.DictReader(stream):
             name, rate, seed = (
@@ -93,10 +95,8 @@ def deploy(root):
             if (directory / "complete").is_file():
                 continue
             cfg = yaml.safe_load((folder / "config.yaml").read_text())
-            print(
-                f"Pair {row['pair']}.{row['position']} {name} {rate} {row['family']} seed {seed}",
-                flush=True,
-            )
+            label = row.get("run") or f"Pair {row['pair']}.{row['position']}"
+            print(f"{label} {name} {rate} {row['family']} seed {seed}", flush=True)
             incomplete = 0
             for attempt in range(3):
                 if directory.exists():
@@ -112,7 +112,7 @@ def deploy(root):
                         cfg,
                         seed,
                         folder / "pipeline",
-                        traffic=TRAFFIC[name](seed, rate),
+                        traffic=traffic[name](seed, rate),
                         service_pps=rate,
                     )
                     (directory / "complete").touch()
