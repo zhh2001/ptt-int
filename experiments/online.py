@@ -27,12 +27,12 @@ TRAFFIC = {"holds": PairedTraffic, "batches": BatchTraffic}
 SEEDS = {"holds": tuple(range(271, 279)), "batches": tuple(range(281, 289))}
 
 
-def schedule():
+def schedule(seeds_by_workload=SEEDS, rates=RATES):
     """Keep deployments adjacent and balance which sampler runs first in each cell."""
     rng = random.Random(2027)
     pairs = []
-    for workload, seeds in SEEDS.items():
-        for rate in RATES:
+    for workload, seeds in seeds_by_workload.items():
+        for rate in rates:
             first = set(rng.sample(seeds, len(seeds) // 2))
             for seed in seeds:
                 order = FAMILIES if seed in first else FAMILIES[::-1]
@@ -51,13 +51,20 @@ def schedule():
 
 
 def prepare(
-    baselines, root, *, traffic=TRAFFIC, rates=RATES, plan="single-1.00", runs=None
+    baselines,
+    root,
+    *,
+    traffic=TRAFFIC,
+    rates=RATES,
+    plan="single-1.00",
+    runs=None,
+    grid_factory=grid,
 ):
     cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
     write_csv(root / "schedule.csv", schedule() if runs is None else runs)
     records = []
     for name in traffic:
-        plans = load_plans(baselines / name, cfg, grid_factory=grid)
+        plans = load_plans(baselines / name, cfg, grid_factory=grid_factory)
         for rate in rates:
             for family in FAMILIES:
                 choices = plans[rate][plan, family]

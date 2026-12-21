@@ -17,6 +17,8 @@ from analysis.reconstruction import measure_events
 from analysis.replay import load_trace, online_policy, replay
 from control.generate_p4_params import ROOT
 from experiments.online import FAMILIES, RATES, SEEDS
+from experiments.refined import RATES as REFINED_RATES
+from experiments.refined import SEEDS as REFINED_SEEDS
 
 WINDOWS = (50, 25, 10)
 MEASURES = ("mae50", "mae25", "mae10", "cost")
@@ -110,18 +112,16 @@ def collect(root):
             )
 
 
-def contrasts(rows):
+def contrasts(rows, metrics=MEASURES):
     """Subtract predictive from depth and average fixed-trace gaps symmetrically."""
     for key, data in group(rows, *PAIR).items():
         scores = {(r["deployed"], r["sampler"]): r for r in data}
+        if len(data) != 4 or set(scores) != {(a, b) for a in FAMILIES for b in FAMILIES}:
+            raise ValueError(f"incomplete deployment pair {key}")
         pred, depth = FAMILIES
         pp, pd = scores[pred, pred], scores[pred, depth]
         dp, dd = scores[depth, pred], scores[depth, depth]
-        if (
-            len(data) != 4
-            or pp["packets"] != dd["packets"]
-            or pp["position"] == dd["position"]
-        ):
+        if pp["packets"] != dd["packets"] or pp["position"] == dd["position"]:
             raise ValueError(f"inconsistent deployment pair {key}")
         item = dict(
             zip(PAIR, key),
@@ -129,7 +129,7 @@ def contrasts(rows):
             gated_events=pp["events"],
             ratelevel_events=dd["events"],
         )
-        for metric in MEASURES:
+        for metric in metrics:
             deployed = dd[metric] - pp[metric]
             fixed = ((pd[metric] - pp[metric]) + (dd[metric] - dp[metric])) / 2
             item[f"gated_{metric}"] = pp[metric]
@@ -140,13 +140,69 @@ def contrasts(rows):
         yield item
 
 
-def summarize(pairs):
-    """Resample complete seed pairs, keeping both rates together within workload."""
+def seed_draws(seeds_by_workload):
     rng = random.Random(2027)
-    draws = {
+    return {
         w: [rng.choices(seeds, k=len(seeds)) for _ in range(5000)]
-        for w, seeds in SEEDS.items()
+        for w, seeds in seeds_by_workload.items()
     }
+
+
+def workload_gaps(pairs, seeds_by_workload):
+    """Compare the two multiflow families to controlled queues on equal-weight queries."""
+    groups = group(pairs, "workload", "seed")
+    draws = seed_draws(seeds_by_workload)
+    for field in ("deployed", "fixed"):
+        column = f"{field}_joint"
+        values = {}
+        for w, seeds in seeds_by_workload.items():
+            # Keep all three rates together, drawing each workload independently.
+            means = {s: fmean(r[column] for r in groups[w, s]) for s in seeds}
+            values[w] = [fmean(means.values())] + [
+                fmean(means[s] for s in sample) for sample in draws[w]
+            ]
+        multiflow = [
+            (a + b) / 2 for a, b in zip(values["fanin"], values["batches"], strict=True)
+        ]
+        gaps = [a - b for a, b in zip(multiflow, values["holds"], strict=True)]
+        yield dict(
+            contrast=field,
+            multiflow_gap=multiflow[0],
+            controlled_gap=values["holds"][0],
+            **paired_interval(gaps),
+        )
+
+
+def first_pass(pair):
+    return all(pair[f"{family}_retries"] == 0 for family in FAMILIES)
+
+
+def high_rate_check(pairs):
+    """Retain both deployments only when both succeeded on their first attempt."""
+    rate = max(REFINED_RATES)
+    for (name, speed), rows in group(pairs, "workload", "service_pps").items():
+        if speed != rate:
+            continue
+        selected = [row for row in rows if first_pass(row)]
+        for field in ("deployed", "fixed"):
+            for metric in ("joint", "cost"):
+                deltas = [r[f"{field}_{metric}"] for r in selected]
+                n, gap, lo, hi = bootstrap_interval(deltas) if deltas else (0, None, None, None)
+                yield dict(
+                    workload=name,
+                    service_pps=rate,
+                    pairs=n,
+                    metric=metric,
+                    contrast=field,
+                    difference=gap,
+                    lo95=lo,
+                    hi95=hi,
+                )
+
+
+def summarize(pairs, seeds_by_workload=SEEDS, metrics=MEASURES):
+    """Resample complete seed pairs, keeping all rates together within workload."""
+    draws = seed_draws(seeds_by_workload)
     grouped = group(pairs, "workload", "service_pps")
     for p in pairs:
         grouped[p["workload"], "all"].append(p)
@@ -160,7 +216,12 @@ def summarize(pairs):
             "gated_events": sum(r["gated_events"] for r in data),
             "ratelevel_events": sum(r["ratelevel_events"] for r in data),
         }
-        for metric in MEASURES:
+        if "gated_retries" in data[0]:
+            for family in FAMILIES:
+                key = f"{family}_retries"
+                meta[key] = sum(r[key] for r in data)
+            meta["first_pass_pairs"] = sum(map(first_pass, data))
+        for metric in metrics:
             means = {
                 f"{family}_deployed": fmean(r[f"{family}_{metric}"] for r in data)
                 for family in FAMILIES
@@ -172,7 +233,7 @@ def summarize(pairs):
                 }
                 strata = [
                     [fmean(by_seed[w, s] for s in sample) for sample in draws[w]]
-                    for w in SEEDS
+                    for w in seeds_by_workload
                     if workload in (w, "all")
                 ]
                 values = [fmean(r[column] for r in data)] + [
@@ -211,29 +272,51 @@ def rate_shifts(pairs):
                 }
 
 
-def analyze(root, output):
+def analyze(root, output, *, refined=False):
+    seeds_by_workload = REFINED_SEEDS if refined else SEEDS
+    rates = REFINED_RATES if refined else RATES
+    metrics = ("joint", *MEASURES) if refined else MEASURES
     scores, events = [], []
     for results, crossings in collect(root):
         scores.extend(results)
         events.extend(crossings)
-    pairs = list(contrasts(scores))
-    expected = {(w, r, s) for w, seeds in SEEDS.items() for r in RATES for s in seeds}
+    if refined:
+        # Score each history once for each query before taking paired differences.
+        for row in scores:
+            row["joint"] = (row["mae50"] + row["mae10"]) / 2
+    pairs = list(contrasts(scores, metrics))
+    expected = {
+        (w, r, s) for w, seeds in seeds_by_workload.items() for r in rates for s in seeds
+    }
     if set(group(pairs, *PAIR)) != expected:
         raise ValueError("incomplete set of online deployment pairs")
+    if refined:
+        for pair in pairs:
+            folder = root / pair["workload"] / str(pair["service_pps"])
+            for family in FAMILIES:
+                retries = (folder / family).glob(f"failed-*-test-{pair['seed']}")
+                pair[f"{family}_retries"] = sum(1 for _ in retries)
     write_csv(output / "scores.csv", scores)
     write_csv(output / "events.csv", events)
     write_csv(output / "pairs.csv", pairs)
-    write_csv(output / "summary.csv", summarize(pairs))
-    write_csv(output / "shifts.csv", rate_shifts(pairs))
+    write_csv(output / "summary.csv", summarize(pairs, seeds_by_workload, metrics))
+    if refined:
+        write_csv(output / "workloads.csv", workload_gaps(pairs, seeds_by_workload))
+        write_csv(output / "first-pass.csv", high_rate_check(pairs))
+    else:
+        write_csv(output / "shifts.csv", rate_shifts(pairs))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="paired T1 deployment directory")
+    parser.add_argument(
+        "--refined", action="store_true", help="score the three-rate joint deployment study"
+    )
     args = parser.parse_args()
     output = Path(tempfile.mkdtemp(prefix="online-analysis-", dir=ROOT / "build"))
     print(output, flush=True)
-    analyze(args.root, output)
+    analyze(args.root, output, refined=args.refined)
 
 
 if __name__ == "__main__":

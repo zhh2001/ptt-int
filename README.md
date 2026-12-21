@@ -823,6 +823,25 @@ The [analysis](analysis/online.py) scores the received reports on each deploymen
 - `pairs.csv` and `summary.csv` give depth minus predictive gaps in packets or percentage points. The deployed gap compares separate runs. The fixed-trace gap averages the two within-trace gaps. Their difference includes variation between runs. Crossing counts and columns ending in `_deployed` always describe the actual deployments.
 - `shifts.csv` subtracts each seed's 500 packets/s gap from its 2,000 packets/s gap. The [figures](analysis/plot_online.py) show pointwise 95% intervals from 5,000 paired bootstrap draws of complete seeds within workloads.
 
+### Deploy the refined settings for two queries
+
+The [paired deployment experiment](experiments/refined.py) uses the `full-single-1.00` settings from the threshold search. Each setting minimizes the equally weighted 50 ms and 10 ms errors under the 1% tuning cap. The runner compiles 18 settings and records them in `policies.csv` before sending traffic.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.refined build/refinement-RUN_ID
+.venv/bin/python -m analysis.online build/refined-online-RUN_ID --refined
+python3 -m analysis.plot_refined build/online-analysis-RUN_ID
+```
+
+Controlled queues use seeds 321 through 328, fan-in 331 through 338, and random batches 341 through 348. Each seed runs at 500, 1,000 and 2,000 packets/s. The schedule randomizes the order of 72 pairs and balances the first sampler within each workload and rate. The two runs in a pair use the same packet schedule. A receiver capture timeout triggers a retry of that schedule with the same configuration. The runner keeps incomplete attempts in `failed-*` directories. To resume, run `sudo .venv/bin/python -B -m experiments.refined build/refined-online-RUN_ID --collect`.
+
+The primary comparison scores each deployment's received records against its own queue history. The `joint` metric averages the two window MAEs. The [analysis](analysis/online.py) also scores both samplers on each of the two observed histories and averages their within-trace differences. A positive depth minus predictive MAE gap favors prediction.
+
+- `summary.csv` reports each workload and rate, the three rates averaged within each workload, and the overall mean. It includes crossing counts, actual overhead, retries, and the number of pairs completed on the first attempt. The [figure](analysis/plot_refined.py) plots the joint error and overhead gaps from this file.
+- `workloads.csv` averages the joint error gaps on fan-in and batches, then subtracts the controlled-queue gap. The 95% intervals use 5,000 bootstrap draws. Each draw resamples seeds independently within workloads, keeping all rates and both deployments together.
+- `first-pass.csv` repeats the 2,000 packets/s comparison for pairs in which both runs completed on the first attempt. The main comparison retains every scheduled pair. The subset interval requires at least two pairs.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
