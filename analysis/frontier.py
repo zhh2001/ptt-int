@@ -19,15 +19,24 @@ class Point(NamedTuple):
     label: str
 
 
-def frontier(points):
-    """Keep strictly improving vertices on the lower convex envelope."""
+def frontier(points, *, secondary=None):
+    """Return the decreasing lower hull, optionally breaking loss ties by a second loss."""
+
+    def loss(p):
+        return p.mae, secondary[p.label] if secondary is not None else 0
+
+    def slope_terms(a, b, width):
+        return tuple((y - x) * width for x, y in zip(loss(a), loss(b)))
+
     hull = []
-    for p in sorted(points):
-        if hull and (p.cost == hull[-1].cost or p.mae >= hull[-1].mae):
+    for p in sorted(points, key=lambda p: (p.cost, loss(p), p.label)):
+        if hull and (p.cost == hull[-1].cost or loss(p) >= loss(hull[-1])):
             continue
         while len(hull) >= 2:
             a, b = hull[-2:]
-            if (b.mae - a.mae) * (p.cost - b.cost) < (p.mae - b.mae) * (b.cost - a.cost):
+            # Compare slopes without division. On a straight primary segment
+            # the secondary slopes decide which intermediate vertices survive.
+            if slope_terms(a, b, p.cost - b.cost) < slope_terms(b, p, b.cost - a.cost):
                 break
             hull.pop()
         hull.append(p)

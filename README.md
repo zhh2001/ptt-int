@@ -584,6 +584,22 @@ The primary comparison matches expected tuning overhead at 1% using probability-
 
 Each workload directory contains tuning scores, frozen plans, per-seed results, mean and worst-pattern errors, paired differences, and measured cost gaps. The top-level `summary.csv` weights workloads equally, with equal weight for each rate and traffic pattern within a workload. The top-level `differences.csv` subtracts predictive sampling from each control and includes shorter-window comparisons with the rate-aware depth control at 1%. The 95% intervals use 5,000 paired bootstrap resamples of complete seeds within each workload, preserving the pairing across rates and patterns. The [plots](analysis/plot_baselines.py) show MAE against achieved link overhead, paired gaps by tuning budget, and sensitivity to the reconstruction window.
 
+### Tune and score different reconstruction windows
+
+The [window comparison](analysis/window_tuning.py) uses the same five input directories and seed split as the baseline comparison. It tunes predictive and rate-aware depth sampling separately for 50, 25, and 10 ms. Each selected schedule supplies the same reports for all three scoring windows.
+
+```sh
+.venv/bin/python -m analysis.window_tuning \
+    --holds build/calibration-RUN_ID \
+    --fanin build/fanin-RUN_ID --retune build/retune-RUN_ID \
+    --batches build/batches-RUN_ID --hybrid build/hybrid-RUN_ID \
+    --workers 9
+```
+
+Plan names end with the tuning window in milliseconds. For each workload and service rate, `cap` minimizes expected tuning MAE under a 1% overhead cap by mixing whole runs. It stops at the cheapest minimum if the error plateaus. The `matched` plans use the highest common expected cost up to 1% on the decreasing portions of all six tuning curves. The `single` plans choose one setting under the cap. For exact ties in 10 ms tuning error, `tiecap-10` and `tiesingle-10` minimize 50 ms tuning error before comparing costs. The original plans break ties by cost.
+
+The command prints its output directory under `build/`. Each workload has `tuning.csv`, frozen choices and probabilities in `plans.csv`, and paired test results in `seeds.csv`. In `summary.csv`, `penalty50` subtracts the 50 ms MAE of the corresponding 50 ms selection from the current plan's 50 ms MAE. The same rule applies to `penalty25` and `penalty10`. Tie checks use the original cap or single selection as the reference. `differences.csv` reports depth minus predictive estimates and paired seed intervals. Reported test costs can differ from the tuning targets.
+
 ### Explain when prediction improves reconstruction
 
 The [event analysis](analysis/applicability.py) reuses the frozen 1% whole-run mixtures and single settings for predictive and rate-aware depth sampling. Supply the baseline comparison directory and the three original test collections.

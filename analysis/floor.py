@@ -39,7 +39,7 @@ def options(cfg):
         yield Policy("ratefloor", p.args)
 
 
-def port_score(points, sampler, windows=()):
+def port_score(points, sampler, windows=None):
     """Cache emissions and reconstruct from reports, independent of sampler registers."""
     emitted = bytearray(len(points))
     errors = []
@@ -52,18 +52,26 @@ def port_score(points, sampler, windows=()):
             if last is None:
                 raise ValueError("missing initial queue report")
             errors.append(abs(point.qdepth - last))
-    mae = fmean(fmean(errors[i] for i in window) for window in windows) if windows else None
+    mae = {
+        ms: fmean(fmean(errors[i] for i in window) for window in events)
+        for ms, events in (windows or {}).items()
+    }
     return int.from_bytes(emitted, "little"), mae
 
 
 def tune_scores(trace, cfg, rate, policies):
+    """Score the original 50 ms objective."""
+    for label, losses, cost in window_scores(trace, cfg, rate, policies, (50,)):
+        yield label, losses[50], cost
+
+
+def window_scores(trace, cfg, rate, policies, windows_ms):
     """Reuse identical local policies across combinations of upstream and bottleneck settings."""
-    windows = [
-        [p.port_seq - 1 for p, _ in window]
-        for _, _, window in event_windows(
-            trace.bottleneck, cfg["queue"], (50,), include_same_us=True
-        )
-    ]
+    windows = {ms: [] for ms in windows_ms}
+    for _, ms, window in event_windows(
+        trace.bottleneck, cfg["queue"], windows_ms, include_same_us=True
+    ):
+        windows[ms].append([p.port_seq - 1 for p, _ in window])
     peak = max(p.qdepth for p in trace.upstream)
     upstream, downstream = {}, {}
     local = normalized_config(cfg, rate)
