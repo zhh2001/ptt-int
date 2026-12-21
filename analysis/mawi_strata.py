@@ -26,10 +26,8 @@ BASE = "base"
 STRETCHED = "stretched"
 
 
-def crossings(folder, cfg, plans, date, rate):
-    """Attach the crossing packet's segment after scoring the unbroken history."""
-    queue = cfg["queue"]
-    _, _, _, dilation, runs = replay_date(folder, cfg, plans, rate, date)
+def crossing_scores(runs, queue, plans):
+    """Mix complete policy histories at each observed crossing of a shared trace."""
     by_seq = defaultdict(lambda: defaultdict(dict))
     for policy, run in runs.items():
         for seq, ms, levels in event_levels(run.points, queue):
@@ -39,24 +37,29 @@ def crossings(folder, cfg, plans, date, rate):
                 queue["event_threshold_packets"],
             )
     for seq, windows in by_seq.items():
-        segment = (seq - 1) // SIZE
         for mode in MODES:
             for family in FAMILIES:
                 weights = plans[f"{mode}-50", family]
                 scores = {ms: expectation(windows[ms], weights) for ms in WINDOWS}
                 scores["joint"] = average(list(scores.values()))
                 for ms, values in scores.items():
-                    yield dict(
-                        date=date,
-                        service_pps=rate,
-                        segment=segment + 1,
-                        seq=seq,
-                        dilation=dilation[segment],
-                        study=mode,
-                        family=family,
-                        window_ms=ms,
-                        **values,
-                    )
+                    yield dict(seq=seq, study=mode, family=family, window_ms=ms, **values)
+
+
+def crossings(folder, cfg, plans, date, rate):
+    """Assign the segment only after scoring the unbroken history."""
+    _, _, _, dilation, runs = replay_date(folder, cfg, plans, rate, date)
+    for row in crossing_scores(runs, cfg["queue"], plans):
+        seq = row.pop("seq")
+        segment = (seq - 1) // SIZE
+        yield dict(
+            date=date,
+            service_pps=rate,
+            segment=segment + 1,
+            seq=seq,
+            dilation=dilation[segment],
+            **row,
+        )
 
 
 def split_rates(data, common_only):
@@ -134,10 +137,10 @@ def date_gaps(rows):
             )
 
 
-def summarize(rows):
+def summarize(rows, *, keys=(*KEYS, "service_pps"), counts=COUNTS):
     """Resample whole dates and omit one whole date at a time."""
     draws = {}
-    for key, data in group(rows, *KEYS, "service_pps").items():
+    for key, data in group(rows, *keys).items():
         gaps = {r["date"]: r["difference"] for r in data}
         dates = tuple(sorted(gaps))
         if dates not in draws:
@@ -145,9 +148,9 @@ def summarize(rows):
         boot = [fmean(gaps[d] for d in sample) for sample in draws[dates]]
         loo = [fmean(gaps[d] for d in dates if d != held) for held in dates]
         yield dict(
-            zip((*KEYS, "service_pps"), key),
+            zip(keys, key),
             dates=len(dates),
-            **{k: sum(r[k] for r in data) for k in COUNTS},
+            **{k: sum(r[k] for r in data) for k in counts},
             **{f: fmean(r[f] for r in data) for f in FAMILIES},
             **paired_interval([fmean(gaps.values()), *boot]),
             loo_min=min(loo),

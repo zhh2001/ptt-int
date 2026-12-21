@@ -687,6 +687,27 @@ The `strata/` directory contains per-crossing scores in `events.csv`, paired pol
 
 Rate averages give all three rates equal weight. The pointwise 95% intervals use 5,000 paired resamples of whole dates. The columns `loo_min` and `loo_max` give the range of differences after dropping one date at a time. Dilation depends on initial peak work, so the groups also differ in arrival patterns.
 
+### Vary the replay speed of the same MAWI segments
+
+The [speed experiment](experiments/mawi_speed.py) uses the preceding MAWI run directory as `$run`. It takes the 50 segments that needed extra dilation and keeps their original within-segment packet order. Each segment is sent three times in succession at each service rate, multiplying its previously dilated gaps by 0.96 (fast), 1.00 (reference) or 1.04 (slow). The 400 service intervals after each trial give the queue time to drain. The sampler resets on idle when the observed departure gap reaches 100 ms and the current depth is below 64 packets.
+
+```bash
+speed_run=build/mawi-speed-run
+.venv/bin/python -m experiments.mawi_speed "$speed_run" --prepare "$run"
+sudo .venv/bin/python -B -m experiments.mawi_speed "$speed_run" --collect
+.venv/bin/python -m analysis.mawi_speed "$speed_run"
+python3 -m analysis.plot_mawi_speed "$speed_run"
+```
+
+Preparation freezes the existing policy probabilities, online settings and test dates. In `orders.csv`, each segment encounters every speed in each position once across rates. All six orders occur equally often. Collection resumes from the first incomplete run when repeated.
+
+The [analysis](analysis/mawi_speed.py) pairs the first crossing at each speed within a date, service rate and original segment. A segment contributes errors only if all three speeds cross in that run. The `fast-slow` row subtracts the slow score from the fast score for each policy. Its `difference` is the change in the gap between policies, computed as depth minus PTT-INT. The analysis averages segments within each run, then weights rates and dates equally. Pointwise 95% intervals resample dates 5,000 times, keeping speeds, rates and policies together.
+
+- `trials.csv` and `coverage.csv` report observed peaks, idle gaps, crossings and the number of complete triplets.
+- `events.csv` gives paired first-crossing scores. `costs.csv` charges both links for each 256-packet trial, including trials without a crossing.
+- `daily.csv` and `summary.csv` give 50 ms, 10 ms and equal-weight joint errors. The `cost_pct` rows cover all trials at that speed (`run`) or only complete triplets (`paired`). Excluding the less bursty segments can change test overhead relative to the original tuning budget.
+- `idle_summary.csv` repeats the error and cost comparison after dropping each entire triplet in which any speed follows a bottleneck departure gap below the idle reset threshold. `timing_summary.csv` also drops triplets with an internal departure gap at least that long at either hop. The [figure](analysis/plot_mawi_speed.py) uses the primary `summary.csv` and exports PDF and PNG.
+
 ### Interpolate between reports before each crossing
 
 The [decoder comparison](analysis/interpolation.py) reuses the joint experiment's 72 traces and frozen plans. It compares both decoders on the same records at equal query weights. The 0% and 100% settings supply the separate-query reference for each decoder. No settings or mixture probabilities change.
