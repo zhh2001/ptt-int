@@ -59,8 +59,8 @@ def threshold_scores(pairs, capacity):
         )
 
 
-def run_scores(points, kinds, patterns, queue):
-    """Retain the last report across window boundaries and average patterns equally."""
+def event_levels(points, queue):
+    """Score every threshold at each crossing, retaining reports across windows."""
     held = []
     estimate = None
     for point in points:
@@ -70,12 +70,16 @@ def run_scores(points, kinds, patterns, queue):
             raise ValueError("missing initial queue report")
         held.append(estimate)
 
-    windows = defaultdict(list)
     for crossing, ms, window in event_windows(points, queue, WINDOWS, include_same_us=True):
         pairs = [(p.qdepth, held[p.port_seq - 1]) for p, _ in window]
-        windows[ms, kinds[crossing.port_seq - 1]].append(
-            dict(threshold_scores(pairs, queue["capacity_packets"]))
-        )
+        yield crossing.port_seq, ms, dict(threshold_scores(pairs, queue["capacity_packets"]))
+
+
+def run_scores(points, kinds, patterns, queue):
+    """Retain the last report across window boundaries and average patterns equally."""
+    windows = defaultdict(list)
+    for seq, ms, levels in event_levels(points, queue):
+        windows[ms, kinds[seq - 1]].append(levels)
     scores = {}
     for level in range(1, queue["capacity_packets"] + 1):
         for ms in WINDOWS:

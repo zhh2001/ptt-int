@@ -670,6 +670,23 @@ Within each prefix, the most frequent ordered Ethernet address pair determines t
 - `paired.csv` identifies each date by its eight-digit `seed`. The `matched` mixtures use the common tuning cost across windows, `cap` mixtures optimize the joint objective under 1%, and `single` uses one setting under 1%. Costs use the complete run. MAE sums the contributions from thresholds 1 through 63, 64 through 95 and 96 through 128. The individual classification and share metrics refer to 64 packets. `stretched_events` counts crossings in segments that needed extra dilation.
 - `summary.csv` averages within runs and weights dates and rates equally. Pointwise 95% intervals for depth minus predictive differences use 5,000 paired bootstrap draws of whole dates. The plot exports `mawi.pdf` and `mawi.png`.
 
+### Compare MAWI segments with and without additional dilation
+
+The [stratified analysis](analysis/mawi_strata.py) reuses the complete MAWI test runs and frozen `matched`, `cap` and `single` plans. It assigns each crossing to the segment containing its triggering departure. Window membership and report history still follow the full departure sequence. Matching expected overhead applies to whole runs.
+
+```bash
+.venv/bin/python -m analysis.mawi_strata "$run"
+python3 -m analysis.plot_mawi_strata "$run/strata"
+```
+
+The `strata/` directory contains per-crossing scores in `events.csv`, paired policy differences in `daily.csv` and date averages in `summary.csv`. The [plot](analysis/plot_mawi_strata.py) exports the daily pairs and their means as PDF and PNG. Each row identifies the 50 ms, 10 ms or equal-weight joint query. The `base` segments use the daily time scale alone. The `stretched` segments also had their gaps increased to limit ideal peak work.
+
+- `paired` compares means within each group. It uses dates with crossings in both groups at every rate. The `contrast` is the stretched mean minus the base mean for each policy. Its `difference` is the corresponding depth minus predictive contrast.
+- `common` first intersects the IDs of segments that crossed at all three rates on that date, then repeats the paired comparison.
+- `contribution` uses all dates. Dividing each group's error sum by the run's full crossing count gives two contributions that sum to the original mean. A group with no crossings contributes zero.
+
+Rate averages give all three rates equal weight. The pointwise 95% intervals use 5,000 paired resamples of whole dates. The columns `loo_min` and `loo_max` give the range of differences after dropping one date at a time. Dilation depends on initial peak work, so the groups also differ in arrival patterns.
+
 ### Interpolate between reports before each crossing
 
 The [decoder comparison](analysis/interpolation.py) reuses the joint experiment's 72 traces and frozen plans. It compares both decoders on the same records at equal query weights. The 0% and 100% settings supply the separate-query reference for each decoder. No settings or mixture probabilities change.

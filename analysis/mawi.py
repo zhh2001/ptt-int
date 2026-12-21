@@ -34,7 +34,8 @@ def score_record(scores, ms, queue):
     return dict(**band_totals(errors, release, crossing), **scores[ms, release])
 
 
-def score_date(folder, cfg, plans, rate, date):
+def replay_date(folder, cfg, plans, rate, date):
+    """Replay each frozen setting once on the complete two-port history."""
     paths = [folder / str(rate) / f / f"test-{date}" for f in FAMILIES]
     (path,) = [p for p in paths if (p / "complete").exists()]
     active = online_policy(yaml.safe_load((path.parent / "config.yaml").read_text()))
@@ -42,15 +43,23 @@ def score_date(folder, cfg, plans, rate, date):
         raise ValueError(f"unexpected active sampler in {path}")
     trace, kinds = labeled_trace(path)
     with (path / "trains.csv").open(newline="") as stream:
-        stretched = [float(r["dilation"]) > 1 for r in csv.DictReader(stream)]
+        dilation = [float(r["dilation"]) for r in csv.DictReader(stream)]
+    runs = {
+        policy: replay(trace, policy, sampler_config(cfg, rate, policy), verify=policy == active)
+        for policy in dict.fromkeys(p for weights in plans.values() for p in weights)
+    }
+    return trace, kinds, active, dilation, runs
+
+
+def score_date(folder, cfg, plans, rate, date):
+    trace, kinds, active, dilation, runs = replay_date(folder, cfg, plans, rate, date)
     stretched_events = sum(
-        stretched[(point.port_seq - 1) // SIZE]
+        dilation[(point.port_seq - 1) // SIZE] > 1
         for point, crossing in mark_crossings(trace.bottleneck, cfg["queue"])
         if crossing
     )
     values = {ms: {} for ms in (*WINDOWS, "joint")}
-    for policy in dict.fromkeys(p for weights in plans.values() for p in weights):
-        run = replay(trace, policy, sampler_config(cfg, rate, policy), verify=policy == active)
+    for policy, run in runs.items():
         scores, events = run_scores(run.points, kinds, ("mawi",), cfg["queue"])
         cost = 100 * sum(run.extra_bytes) / trace.original_bytes
         for ms, metrics in values.items():
