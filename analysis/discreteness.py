@@ -124,7 +124,7 @@ def contrasts(estimates):
         yield ("allocation", family), {k: own[k] - shared[k] for k in full}
 
 
-def trace_scores(directory, cfg, rate, plans, costs, patterns):
+def trace_scores(directory, cfg, rate, plans, costs, patterns, effects=contrasts):
     trace, kinds, runs = frozen_runs(directory, cfg, rate, plans)
     windows = defaultdict(list)
     for crossing, _, points in event_windows(
@@ -145,13 +145,13 @@ def trace_scores(directory, cfg, rate, plans, costs, patterns):
             tune_cost=costs[policy.label],
         )
     estimates = {key: expectation(metrics, pair) for key, pair in plans.items()}
-    estimates.update(contrasts(estimates))
+    estimates.update(effects(estimates))
     return sum(map(len, windows.values())), estimates
 
 
-def replay_cell(folder, source, name, rate, groups):
+def replay_cell(folder, source, name, rate, groups, grid_factory=candidates, effects=contrasts):
     cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
-    plans = load_plans(folder, cfg, grid_factory=candidates)[rate]
+    plans = load_plans(folder, cfg, grid_factory=grid_factory)[rate]
     with (folder / "plans.csv").open(newline="") as stream:
         costs = {
             r["policy"]: float(r["tune_cost"])
@@ -163,7 +163,7 @@ def replay_cell(folder, source, name, rate, groups):
         for seed in sorted(groups[name, rate, active]):
             directory = source / name / str(rate) / active / f"test-{seed}"
             events, estimates = trace_scores(
-                directory, cfg, rate, plans, costs, WORKLOADS[name][2]
+                directory, cfg, rate, plans, costs, WORKLOADS[name][2], effects
             )
             for (plan, family), values in estimates.items():
                 rows.append(
@@ -181,15 +181,23 @@ def replay_cell(folder, source, name, rate, groups):
 
 
 def analyze(tuning, source, root, workers):
-    groups = assignments(source)
     for name in WORKLOADS:
         (root / name).mkdir()
         freeze(tuning / name, source / name, root / name)
+    replay_plans(root, source, workers, candidates, contrasts)
+
+
+def replay_plans(root, source, workers, grid_factory, effects):
+    """Score frozen joint plans and paired contrasts on the same scheduled runs."""
+    groups = assignments(source)
     scores = {}
     with ProcessPoolExecutor(workers) as pool:
         jobs = {
             name: [
-                pool.submit(replay_cell, root / name, source, name, r, groups) for r in RATES
+                pool.submit(
+                    replay_cell, root / name, source, name, r, groups, grid_factory, effects
+                )
+                for r in RATES
             ]
             for name in WORKLOADS
         }

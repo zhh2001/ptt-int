@@ -645,6 +645,31 @@ The `unused` contrast subtracts `cap` from `reduced`. The `discrete` contrast su
 
 `summary.csv` gives equal weight to workloads. `conditions.csv` separates workloads and rates. In both files, `first25`, `next15` and `last10` sum to joint MAE. Each departure contributes half its error divided by the 50 ms window count. The final 10 ms adds half its error divided by the short window count. State columns split these contributions into underestimation and overestimation. Report counts per event count each record once. `differences.csv` gives depth minus predictive differences and 95% intervals from 5,000 paired resamples of complete seeds within each workload. The [plot](analysis/plot_discreteness.py) writes PDF and PNG.
 
+### Refine reporting thresholds for a single setting
+
+The [threshold search](analysis/refinement.py) reuses the 27 calibration runs and 72 test traces from the joint experiment. It minimizes the mean of the 50 ms and 10 ms errors for each workload, rate and trigger family. The primary comparison uses one setting under a 1% tuning cap.
+
+```sh
+.venv/bin/python -m analysis.refinement \
+    --holds build/calibration-RUN_ID --fanin build/fanin-RUN_ID \
+    --batches build/batches-RUN_ID --runs build/joint-RUN_ID \
+    --workers 9 --compile
+python3 -m analysis.plot_refinement build/refinement-RUN_ID
+```
+
+Each search includes the preceding one. The 10 predictive horizon pairs and 1,602 rate-aware depth triggers remain fixed as candidate sets. Each combines with the same reporting limits in packets.
+
+| Search | QUIET | WATCH | Fall below 64 packets | Limit triples |
+|---|---|---|---|---|
+| `base` | 3, 4, 6, 8 | 2 | 8 | 4 |
+| `quiet` | 3 through 8 | 2 | 8 | 6 |
+| `watch` | 3 through 8 | 1 through 3 | 8 | 18 |
+| `full` | 3 through 8 | 1 through 3 | QUIET through 8 | 63 |
+
+At depths below 64 packets, the fall limit applies to decreases in every state. Otherwise BURST uses a one-packet limit. The tuning sweep reuses each port's state sequence across limit triples. The standard packet replay scores the frozen choices on test traces. The optional `--compile` builds all 18 primary single settings with queue observation enabled.
+
+Each workload directory contains `tuning-RATE.csv`, `plans.csv` and `seeds.csv`. The `stage` column identifies the first search to include a candidate. Each search selects a single setting and a whole-run mixture for each of the five caps above. For example, `full-single-1.00` and `full-cap-1.00` use the full search at 1%. The `change` rows subtract the original search from the full search at 1% on each seed. The summaries and paired intervals follow the single-setting analysis above. The [plot](analysis/plot_refinement.py) shows the cumulative changes at 1% and the full search across caps.
+
 ### Explain when prediction improves reconstruction
 
 The [event analysis](analysis/applicability.py) reuses the frozen 1% whole-run mixtures and single settings for predictive and rate-aware depth sampling. Supply the baseline comparison directory and the three original test collections.

@@ -67,6 +67,20 @@ def tune_scores(trace, cfg, rate, policies):
 
 def window_scores(trace, cfg, rate, policies, windows_ms):
     """Reuse identical local policies across combinations of upstream and bottleneck settings."""
+    for policy, (first, _), (second, mae) in port_pairs(
+        trace, cfg, rate, policies, windows_ms, port_score
+    ):
+        yield policy.label, mae, link_cost(first, second, trace.original_bytes)
+
+
+def link_cost(first, second, original_bytes):
+    # An upstream record traverses both links. Two records share the second shim.
+    extra = 40 * first.bit_count() + 20 * second.bit_count() - 8 * (first & second).bit_count()
+    return 100 * extra / original_bytes
+
+
+def port_pairs(trace, cfg, rate, policies, windows_ms, score):
+    """Score each effective local trigger once, then pair the results across the two ports."""
     windows = {ms: [] for ms in windows_ms}
     for _, ms, window in event_windows(
         trace.bottleneck, cfg["queue"], windows_ms, include_same_us=True
@@ -91,20 +105,18 @@ def window_scores(trace, cfg, rate, policies, windows_ms):
         elif p.name in ("ratelevel", "ratefloor"):
             a, b = level_policy(p, local, (1, 2)), level_policy(p, local, (2, 2))
             # Thresholds above all upstream observations cannot be reached.
-            a = Policy(a.name, (min(a.args[0], peak + 1), min(a.args[1], peak + 1), *a.args[2:]))
+            a = Policy(
+                a.name, (min(a.args[0], peak + 1), min(a.args[1], peak + 1), *a.args[2:])
+            )
             setting = local
         else:
             a = b = p
             setting = sampler_config(cfg, rate, p)
         if a not in upstream:
-            upstream[a], _ = port_score(trace.upstream, Sampler(a, setting, port=(1, 2)))
+            upstream[a] = score(trace.upstream, Sampler(a, setting, port=(1, 2)))
         if b not in downstream:
-            downstream[b] = port_score(trace.bottleneck, Sampler(b, setting, port=(2, 2)), windows)
-        first = upstream[a]
-        second, mae = downstream[b]
-        # An upstream record traverses both links. Two records share the second shim.
-        extra = 40 * first.bit_count() + 20 * second.bit_count() - 8 * (first & second).bit_count()
-        yield p.label, mae, 100 * extra / trace.original_bytes
+            downstream[b] = score(trace.bottleneck, Sampler(b, setting, port=(2, 2)), windows)
+        yield p, upstream[a], downstream[b]
 
 
 def tune_trace(source, rate, seed, grid_factory=options):
