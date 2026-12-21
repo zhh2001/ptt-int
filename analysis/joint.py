@@ -33,13 +33,19 @@ def loss(long, short, share):
     return ((100 - share) * long + share * short) / 100
 
 
-def choices(points, target, share):
-    """Use the same tuning cost target for every query mix within a condition."""
+def query_points(points, share):
+    """Pair tuning losses for a single reporting schedule across both queries."""
     combined = []
     for a, b in zip(points[50], points[10], strict=True):
         if a.label != b.label or a.cost != b.cost:
             raise ValueError("the two queries must use the same reports")
         combined.append(Point(a.cost, loss(a.mae, b.mae, share), a.label))
+    return combined
+
+
+def choices(points, target, share):
+    """Use the same tuning cost target for every query mix within a condition."""
+    combined = query_points(points, share)
     curve = frontier(combined)
     best = min((p for p in combined if p.cost <= CAP), key=lambda p: (p.mae, p.cost, p.label))
     yield "matched", target, weights(curve, target)

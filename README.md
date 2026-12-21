@@ -622,6 +622,29 @@ For each workload and rate, four seeds run the predictive `single-50` setting an
 
 `conditions.csv` reports errors, overhead and crossing counts by workload and rate. `summary.csv` weights workloads equally. The `joint` score uses one selected history. The `separate` reference weights the 50 ms error of the 0% selection and the 10 ms error of the 100% selection. It assumes a different history for each query. The `extra` column subtracts that reference from the joint score. Test values can be negative because each setting minimizes tuning loss. `differences.csv` reports depth minus predictive estimates with 5,000 paired bootstrap draws of whole seeds within each workload. The [plot](analysis/plot_joint.py) uses the matched comparisons and exports `joint.pdf` and `joint.png`. Run the plotting command with a Python interpreter that has Matplotlib and access to Times New Roman.
 
+### Explain the ranking change with single settings
+
+The [single-setting analysis](analysis/discreteness.py) reuses the window tuning scores and the 72 traces from the joint experiment. Both queries have weight 0.5. It writes a new directory under `build/` and leaves both inputs unchanged.
+
+```sh
+.venv/bin/python -m analysis.discreteness build/window-tuning-RUN_ID build/joint-RUN_ID --workers 9
+python3 -m analysis.plot_discreteness build/discreteness-RUN_ID
+```
+
+At each workload and rate, the analysis searches five tuning caps from 0.90% through 1.10% in steps of 0.05 percentage points. Plan suffixes give the cap in percent. The primary cap is 1%. Each plan is selected on tuning scores before test replay.
+
+| Plan | Selection |
+|---|---|
+| `cap` | Mix whole runs at the full expected tuning budget. |
+| `single` | Choose the setting with the lowest tuning loss under the cap. |
+| `reduced` | Mix at the tuning cost of that family's single setting. |
+| `both-gated`, `both-ratelevel` | Give both mixtures the predictive or depth single setting's tuning cost at 1%. |
+| `matched` | Retain the previous joint experiment's common cost targets and probabilities. |
+
+The `unused` contrast subtracts `cap` from `reduced`. The `discrete` contrast subtracts `reduced` from `single`. They sum to `change`. At 1%, the mean of the two shared-cost controls splits `unused` into `sensitivity` (shared mean minus full mixture) and `allocation` (own-cost mixture minus shared mean). The targets apply to expected tuning overhead. Each row also reports actual test overhead or its change.
+
+`summary.csv` gives equal weight to workloads. `conditions.csv` separates workloads and rates. In both files, `first25`, `next15` and `last10` sum to joint MAE. Each departure contributes half its error divided by the 50 ms window count. The final 10 ms adds half its error divided by the short window count. State columns split these contributions into underestimation and overestimation. Report counts per event count each record once. `differences.csv` gives depth minus predictive differences and 95% intervals from 5,000 paired resamples of complete seeds within each workload. The [plot](analysis/plot_discreteness.py) writes PDF and PNG.
+
 ### Explain when prediction improves reconstruction
 
 The [event analysis](analysis/applicability.py) reuses the frozen 1% whole-run mixtures and single settings for predictive and rate-aware depth sampling. Supply the baseline comparison directory and the three original test collections.
