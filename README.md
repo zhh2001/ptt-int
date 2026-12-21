@@ -622,6 +622,23 @@ For each workload and rate, four seeds run the predictive `single-50` setting an
 
 `conditions.csv` reports errors, overhead and crossing counts by workload and rate. `summary.csv` weights workloads equally. The `joint` score uses one selected history. The `separate` reference weights the 50 ms error of the 0% selection and the 10 ms error of the 100% selection. It assumes a different history for each query. The `extra` column subtracts that reference from the joint score. Test values can be negative because each setting minimizes tuning loss. `differences.csv` reports depth minus predictive estimates with 5,000 paired bootstrap draws of whole seeds within each workload. The [plot](analysis/plot_joint.py) uses the matched comparisons and exports `joint.pdf` and `joint.png`. Run the plotting command with a Python interpreter that has Matplotlib and access to Times New Roman.
 
+### Check which departures met a queue-depth threshold
+
+The [threshold analysis](analysis/queue_queries.py) uses two independent collections. It replays the frozen `matched-50` whole-run mixtures on the 72 joint traces. For the 144 refined single-setting deployments, it reads each policy's own received reports. Both use last-value reconstruction without retuning.
+
+```sh
+.venv/bin/python -m analysis.queue_queries build/joint-RUN_ID build/refined-online-RUN_ID --workers 6
+python3 -m analysis.plot_queue_queries build/queue-queries-RUN_ID
+```
+
+At each integer threshold, `actual` and `estimated` are the fractions of departures at or above that depth. Both `miss` and `false_high` divide by all departures in the event window. Their sum (`wrong`) is the misclassified fraction. The absolute difference (`share_error`) measures the error in the estimated fraction. It is computed within each event and configuration before averaging. The `joint` rows weight the 50 ms and 10 ms scores equally.
+
+The first command prints a directory under `build/`. The [plots](analysis/plot_queue_queries.py) export PDF and PNG files there.
+
+- `seeds.csv` gives each setting or mixture's scores by workload, rate, seed, window and threshold. Each pattern receives equal weight after averaging its observed crossings.
+- `summary.csv` averages rates within a seed and gives workloads equal weight overall. Differences subtract predictive from depth. Paired 95% intervals use 5,000 draws of whole seeds within each workload. They cover all metrics at 64 packets and the joint `wrong` and `share_error` curves at every threshold.
+- `contributions.csv` sums `wrong` over thresholds 1 through 63, 64 through 95 and 96 through 128 before resampling. These three contributions add to MAE in packets. A true depth of 65 and estimate of 62 disagree at 63, 64 and 65, contributing one error to the first range and two to the second.
+
 ### Interpolate between reports before each crossing
 
 The [decoder comparison](analysis/interpolation.py) reuses the joint experiment's 72 traces and frozen plans. It compares both decoders on the same records at equal query weights. The 0% and 100% settings supply the separate-query reference for each decoder. No settings or mixture probabilities change.

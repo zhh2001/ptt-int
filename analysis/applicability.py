@@ -81,13 +81,19 @@ def account(run, prior, indices, denominator):
     }
 
 
-def frozen_runs(directory, cfg, rate, plans):
-    """Replay each distinct setting once, keeping the full pre-window history."""
+def labeled_trace(directory):
+    """Attach the scheduled traffic pattern to each T1 packet in order."""
     trace = load_trace(directory)
     with (directory / "trains.csv").open(newline="") as stream:
         kinds = [
             r["kind"] for r in csv.DictReader(stream) for _ in range(int(r["count"]))
         ]
+    return trace, kinds
+
+
+def frozen_runs(directory, cfg, rate, plans):
+    """Replay each distinct setting once, keeping the full pre-window history."""
+    trace, kinds = labeled_trace(directory)
     runs = {}
     for choices in plans.values():
         for policy in choices:
