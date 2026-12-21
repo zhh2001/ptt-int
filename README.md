@@ -622,6 +622,18 @@ For each workload and rate, four seeds run the predictive `single-50` setting an
 
 `conditions.csv` reports errors, overhead and crossing counts by workload and rate. `summary.csv` weights workloads equally. The `joint` score uses one selected history. The `separate` reference weights the 50 ms error of the 0% selection and the 10 ms error of the 100% selection. It assumes a different history for each query. The `extra` column subtracts that reference from the joint score. Test values can be negative because each setting minimizes tuning loss. `differences.csv` reports depth minus predictive estimates with 5,000 paired bootstrap draws of whole seeds within each workload. The [plot](analysis/plot_joint.py) uses the matched comparisons and exports `joint.pdf` and `joint.png`. Run the plotting command with a Python interpreter that has Matplotlib and access to Times New Roman.
 
+### Interpolate between reports before each crossing
+
+The [decoder comparison](analysis/interpolation.py) reuses the joint experiment's 72 traces and frozen plans. It compares both decoders on the same records at equal query weights. The 0% and 100% settings supply the separate-query reference for each decoder. No settings or mixture probabilities change.
+
+```sh
+.venv/bin/python -m analysis.interpolation build/joint-RUN_ID --workers 6
+```
+
+For each crossing, the collector linearly interpolates depth by departure number between consecutive bottleneck reports. The left report may precede the scoring window. The right report must precede the crossing, even when timestamps coincide. After the final eligible report the collector holds its value. Both windows use the same estimates where they overlap.
+
+The command prints a new output directory under `build/`. The files `seeds.csv`, `conditions.csv` and `summary.csv` report per-seed, per-condition and overall scores. The `mae50`, `mae10` and `joint` fields use interpolation. The corresponding last-value fields are `held50`, `held10` and `held_joint`. The change in joint error is `joint - held_joint`. The columns `exact` and `inexact` split that change by whether the last reported depth matched the true depth. Both contributions use the full window denominators. The `differences.csv` file gives depth minus predictive estimates with paired 95% bootstrap intervals. Its `change` row measures how the gap shifts under interpolation.
+
 ### Explain the ranking change with single settings
 
 The [single-setting analysis](analysis/discreteness.py) reuses the window tuning scores and the 72 traces from the joint experiment. Both queries have weight 0.5. It writes a new directory under `build/` and leaves both inputs unchanged.
