@@ -639,6 +639,37 @@ The first command prints a directory under `build/`. The [plots](analysis/plot_q
 - `summary.csv` averages rates within a seed and gives workloads equal weight overall. Differences subtract predictive from depth. Paired 95% intervals use 5,000 draws of whole seeds within each workload. They cover all metrics at 64 packets and the joint `wrong` and `share_error` curves at every threshold.
 - `contributions.csv` sums `wrong` over thresholds 1 through 63, 64 through 95 and 96 through 128 before resampling. These three contributions add to MAE in packets. A true depth of 65 and estimate of 62 disagree at 63, 64 and 65, contributing one error to the first range and two to the second.
 
+### Replay MAWI packet arrival times
+
+The [MAWI experiment](experiments/mawi.py) uses arrival times from the 14:00 [Samplepoint-F captures](https://mawi.wide.ad.jp/mawi/samplepoint-F/2023/) in 2023. April 3 is the pilot, May 1 through 3 supply the nine tuning runs, and June 1 through 8 supply the 24 test runs. The reader accepts full gzipped captures or prefixes containing the first 30,000 records. These commands fetch only the prefixes and use a new run directory.
+
+```bash
+make build/bin/p4ctl
+captures=build/mawi-captures
+run=build/mawi-run
+mkdir -p "$captures"
+for day in 20230403 2023050{1..3} 2023060{1..8}; do
+    file="${day}1400.pcap.gz"
+    curl --fail --location --retry 3 --range 0-1572863 \
+        "https://mawi.wide.ad.jp/mawi/samplepoint-F/2023/$file" -o "$captures/$file"
+done
+.venv/bin/python -m experiments.mawi "$run" --extract "$captures"
+sudo .venv/bin/python -B -m experiments.mawi "$run" --calibrate
+.venv/bin/python -m experiments.mawi "$run" --tune
+sudo .venv/bin/python -B -m experiments.mawi "$run" --test
+.venv/bin/python -m analysis.mawi "$run"
+python3 -m analysis.plot_queue_queries "$run" --mawi
+```
+
+Use a Python installation with Matplotlib and Times New Roman for the plot. Rerun `--calibrate` or `--test` to resume that collection. Each keeps the first complete capture of a schedule and saves incomplete attempts separately.
+
+Within each prefix, the most frequent ordered Ethernet address pair determines the direction. The [archive FAQ](https://mawi.wide.ad.jp/mawi/faq.html) describes the directional filter and timestamp precision. The runner takes the running maximum of the microsecond timestamps, sends ties back to back and uses one fixed-size UDP flow. It scales the directional sample's mean gap to 1/1.6 nominal service intervals, then takes the first 18 nonoverlapping segments of 256 packets. If a segment would exceed 108 packets of unfinished work at the nominal service rate, the runner stretches its gaps uniformly until the peak is 108. Segments are separated by 260 service intervals. The observed bottleneck queue determines crossings.
+
+- `dates.csv` reports prefix statistics. `segments.csv` lists the ideal peaks before and after dilation and the applied time factor.
+- `mawi/tuning.csv` and `mawi/plans.csv` record the original grid scores and frozen equal-weight 50/10 ms selections. Each rate runs four test dates per online policy. The [analysis](analysis/mawi.py) checks the online reports and replays both policies on each trace.
+- `paired.csv` identifies each date by its eight-digit `seed`. The `matched` mixtures use the common tuning cost across windows, `cap` mixtures optimize the joint objective under 1%, and `single` uses one setting under 1%. Costs use the complete run. MAE sums the contributions from thresholds 1 through 63, 64 through 95 and 96 through 128. The individual classification and share metrics refer to 64 packets. `stretched_events` counts crossings in segments that needed extra dilation.
+- `summary.csv` averages within runs and weights dates and rates equally. Pointwise 95% intervals for depth minus predictive differences use 5,000 paired bootstrap draws of whole dates. The plot exports `mawi.pdf` and `mawi.png`.
+
 ### Interpolate between reports before each crossing
 
 The [decoder comparison](analysis/interpolation.py) reuses the joint experiment's 72 traces and frozen plans. It compares both decoders on the same records at equal query weights. The 0% and 100% settings supply the separate-query reference for each decoder. No settings or mixture probabilities change.

@@ -18,10 +18,10 @@ from experiments.transfer import RATES
 TRAFFIC = {"holds": PairedTraffic, "fanin": FanInTraffic, "batches": BatchTraffic}
 
 
-def schedule():
+def schedule(seeds_by_workload=SEEDS):
     rng = random.Random(2027)
     runs = []
-    for workload, seeds in SEEDS.items():
+    for workload, seeds in seeds_by_workload.items():
         for rate in RATES:
             predictive = set(rng.sample(seeds, len(seeds) // 2))
             for seed in seeds:

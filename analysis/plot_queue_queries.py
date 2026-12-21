@@ -22,20 +22,39 @@ def contribution_plot(directory):
         for r in read(directory / "contributions.csv")
         if r["window_ms"] == "joint"
     }
+    return band_plot(rows, WORKLOADS, STUDIES, (-0.05, 0, 0.05, 0.10))
+
+
+def mawi_plot(directory):
+    rows = {
+        (r["study"], r["service_pps"], r["metric"]): r
+        for r in read(directory / "summary.csv")
+        if r["window_ms"] == "joint"
+    }
+    labels = {"500": "500", "1000": "1,000", "2000": "2,000", "all": "Overall"}
+    studies = {
+        "matched": ("Matched mixtures", "o", "#11659B"),
+        "single": ("Single settings", "s", "#AD4800"),
+    }
+    return band_plot(rows, labels, studies, (-0.10, -0.05, 0, 0.05, 0.10))
+
+
+def band_plot(rows, labels, studies, ticks):
     fig, axes = plt.subplots(1, 2, figsize=(5.5, 2.08), sharex=True, sharey=True)
     fig.subplots_adjust(left=0.145, right=0.978, top=0.71, bottom=0.24, wspace=0.11)
-    axes[0].set_yticks(range(4), WORKLOADS.values())
-    axes[0].set_ylim(3.5, -0.5)
+    axes[0].set_yticks(range(len(labels)), labels.values())
+    last = len(labels) - 1
+    axes[0].set_ylim(last + 0.5, -0.5)
     for ax, metric, title in zip(
         axes, ("lower", "upper"), ("(a) Thresholds 1–63", "(b) Thresholds 64–95"), strict=True
     ):
         ax.set_title(title, fontsize=9, pad=4)
-        ax.axhspan(2.5, 3.5, color="0.95")
+        ax.axhspan(last - 0.5, last + 0.5, color="0.95")
         ax.axvline(0, color="0.35", lw=0.7)
-        ax.set_xticks([-0.05, 0, 0.05, 0.10], ["−0.05", "0", "0.05", "0.10"])
-        for i, (study, (name, marker, color)) in enumerate(STUDIES.items()):
-            for j, workload in enumerate(WORKLOADS):
-                row = rows[study, workload, metric]
+        ax.set_xticks(ticks, [f"{x:.2f}".replace("-", "−") if x else "0" for x in ticks])
+        for i, (study, (name, marker, color)) in enumerate(studies.items()):
+            for j, key in enumerate(labels):
+                row = rows[study, key, metric]
                 x, lo, hi = (float(row[k]) for k in ("difference", "lo95", "hi95"))
                 ax.errorbar(
                     x,
@@ -99,12 +118,16 @@ def threshold_plot(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--mawi", action="store_true", help="compare the MAWI service rates")
     args = parser.parse_args()
     style()
-    for name, plot in (
+    plots = (
         ("query-contributions", contribution_plot),
         ("queue-queries", threshold_plot),
-    ):
+    )
+    if args.mawi:
+        plots = (("mawi", mawi_plot),)
+    for name, plot in plots:
         fig = plot(args.directory)
         for ext in ("pdf", "png"):
             fig.savefig(args.directory / f"{name}.{ext}", dpi=400)

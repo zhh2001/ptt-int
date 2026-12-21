@@ -89,6 +89,33 @@ def prepare(
     write_csv(root / "policies.csv", records)
 
 
+def collect_complete(directory, cfg, seed, pipeline, traffic, rate):
+    """Retain incomplete captures and retry the same packet schedule."""
+    incomplete = 0
+    for attempt in range(3):
+        if directory.exists():
+            while (
+                backup := directory.with_name(f"failed-{incomplete}-{directory.name}")
+            ).exists():
+                incomplete += 1
+            directory.rename(backup)
+            print(f"Saved incomplete run in {backup}", flush=True)
+        try:
+            collect(
+                directory,
+                cfg,
+                seed,
+                pipeline,
+                traffic=traffic(seed, rate),
+                service_pps=rate,
+            )
+            (directory / "complete").touch()
+            break
+        except subprocess.TimeoutExpired as exc:
+            if attempt == 2 or "tcpdump" not in exc.cmd:
+                raise
+
+
 def deploy(root, *, traffic=TRAFFIC):
     with (root / "schedule.csv").open(newline="") as stream:
         for row in csv.DictReader(stream):
@@ -104,29 +131,7 @@ def deploy(root, *, traffic=TRAFFIC):
             cfg = yaml.safe_load((folder / "config.yaml").read_text())
             label = row.get("run") or f"Pair {row['pair']}.{row['position']}"
             print(f"{label} {name} {rate} {row['family']} seed {seed}", flush=True)
-            incomplete = 0
-            for attempt in range(3):
-                if directory.exists():
-                    while (
-                        backup := folder / f"failed-{incomplete}-test-{seed}"
-                    ).exists():
-                        incomplete += 1
-                    directory.rename(backup)
-                    print(f"Saved incomplete run in {backup}", flush=True)
-                try:
-                    collect(
-                        directory,
-                        cfg,
-                        seed,
-                        folder / "pipeline",
-                        traffic=traffic[name](seed, rate),
-                        service_pps=rate,
-                    )
-                    (directory / "complete").touch()
-                    break
-                except subprocess.TimeoutExpired as exc:
-                    if attempt == 2 or "tcpdump" not in exc.cmd:
-                        raise
+            collect_complete(directory, cfg, seed, folder / "pipeline", traffic[name], rate)
 
 
 def main():

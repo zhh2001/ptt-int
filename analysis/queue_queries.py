@@ -160,18 +160,18 @@ def collect(joint, deployed, cfg, workers):
         return [row for job in jobs for row in job.result()]
 
 
-def paired_means(data, metrics):
-    """Average the three rates within a seed before resampling the paired outcomes."""
+def paired_means(data, metrics, rates=RATES):
+    """Average the selected rates within a seed before resampling the paired outcomes."""
     result = defaultdict(dict)
     for (name, seed, family), rows in group(data, "workload", "seed", "family").items():
-        if sorted(r["service_pps"] for r in rows) != list(RATES):
+        if sorted(r["service_pps"] for r in rows) != list(rates):
             raise ValueError("expected one run per rate")
         result[name, seed][family] = {k: fmean(r[k] for r in rows) for k in metrics}
     return result
 
 
-def contrasts(data, draws, intervals, metrics=METRICS):
-    paired = paired_means(data, metrics)
+def contrasts(data, draws, intervals, metrics=METRICS, *, rates=RATES):
+    paired = paired_means(data, metrics, rates)
     for metric in metrics:
         outcomes = {}
         for name, samples in draws.items():
@@ -210,24 +210,22 @@ def summarize(rows, release, draws):
             yield dict(study=study, window_ms=ms, threshold=level, **row)
 
 
+def band_totals(errors, release, crossing):
+    """Sum misclassification rates across levels to recover MAE in packets."""
+    terms = {"lower": [], "upper": [], "remaining": []}
+    for level, wrong in errors:
+        band = "lower" if level < release else "upper" if level < crossing else "remaining"
+        terms[band].append(wrong)
+    values = {name: fsum(parts) for name, parts in terms.items()}
+    return dict(**values, mae=fsum(x for parts in terms.values() for x in parts))
+
+
 def split_levels(rows, release, crossing):
     """Partition each seed's MAE before bootstrapping the paired contributions."""
     keys = ("study", "workload", "seed", "service_pps", "family", "window_ms")
     for key, data in group(rows, *keys).items():
-        terms = {"lower": [], "upper": [], "remaining": []}
-        for row in data:
-            level = row["threshold"]
-            if level < release:
-                terms["lower"].append(row["wrong"])
-            elif level < crossing:
-                terms["upper"].append(row["wrong"])
-            else:
-                terms["remaining"].append(row["wrong"])
-        yield dict(
-            zip(keys, key),
-            **{name: fsum(values) for name, values in terms.items()},
-            mae=fsum(r["wrong"] for r in data),
-        )
+        errors = ((row["threshold"], row["wrong"]) for row in data)
+        yield dict(zip(keys, key), **band_totals(errors, release, crossing))
 
 
 def contributions(rows, queue, draws):
