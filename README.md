@@ -634,6 +634,23 @@ For each crossing, the collector linearly interpolates depth by departure number
 
 The command prints a new output directory under `build/`. The files `seeds.csv`, `conditions.csv` and `summary.csv` report per-seed, per-condition and overall scores. The `mae50`, `mae10` and `joint` fields use interpolation. The corresponding last-value fields are `held50`, `held10` and `held_joint`. The change in joint error is `joint - held_joint`. The columns `exact` and `inexact` split that change by whether the last reported depth matched the true depth. Both contributions use the full window denominators. The `differences.csv` file gives depth minus predictive estimates with paired 95% bootstrap intervals. Its `change` row measures how the gap shifts under interpolation.
 
+### Vary the tuning seeds on the same joint test traces
+
+The [tuning sensitivity analysis](analysis/tuning_sensitivity.py) takes the three initial replay collections and the completed joint experiment. It uses the original grid, last-value reconstruction and equal weights for the 50 ms and 10 ms queries.
+
+```sh
+.venv/bin/python -m analysis.tuning_sensitivity \
+    --holds build/calibration-RUN_ID --fanin build/retune-RUN_ID \
+    --batches build/hybrid-RUN_ID --joint build/joint-RUN_ID --workers 9
+python3 -m analysis.plot_tuning_sensitivity build/tuning-sensitivity-RUN_ID
+```
+
+Each workload supplies eight alternative tuning seeds from the initial test runs (201 through 208, 231 through 238, and 261 through 268). Each of the 56 triples uses the same seeds at all three rates. At each rate, the search recomputes the common target from both policies' 50, 25 and 10 ms tuning curves. It selects matched mixtures, mixtures under a 1% cap and single settings under that cap. All choices are frozen before replay on the joint experiment's 72 test traces.
+
+The command prints a new directory under `build/`. Each workload and rate has per-seed grid scores, `plans.csv` with the selected configurations and probabilities, and `test.csv` with one row per distinct setting and test seed. In `subsets.csv`, the `original` rows use the joint experiment's original plans. The other rows identify the tuning triple. The `gated_` and `ratelevel_` columns report each policy's scores. Unprefixed score columns give depth minus predictive differences. The `cost` and `separate_cost` gaps are in percentage points.
+
+The [figure](analysis/plot_tuning_sensitivity.py) reads `summary.csv` and exports PDF and PNG. The file gives the original estimate, minimum, median, maximum and sign counts. Overall summaries average rates within each triple before combining one triple per workload in all 175,616 ways. The triples overlap, so the ranges describe sensitivity to tuning choices.
+
 ### Explain the ranking change with single settings
 
 The [single-setting analysis](analysis/discreteness.py) reuses the window tuning scores and the 72 traces from the joint experiment. Both queries have weight 0.5. It writes a new directory under `build/` and leaves both inputs unchanged.

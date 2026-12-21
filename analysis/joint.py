@@ -53,8 +53,8 @@ def choices(points, target, share):
     yield "single", CAP, [(best, 1.0)]
 
 
-def selections(scores):
-    for rate in RATES:
+def selections(scores, *, rates=RATES, shares=SHARES):
+    for rate in rates:
         # Preserve the comparison budget from the 50, 25 and 10 ms searches.
         target = min(
             CAP,
@@ -62,7 +62,7 @@ def selections(scores):
         )
         for family in FAMILIES:
             points = {ms: scores[rate, ms, family] for ms in (50, 10)}
-            for share in SHARES:
+            for share in shares:
                 for mode, budget, pair in choices(points, target, share):
                     for vertex, probability in pair:
                         yield dict(
