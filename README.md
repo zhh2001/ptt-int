@@ -1057,6 +1057,21 @@ At each rate, minimize the mean of 50 and 10 ms MAE, weighting source families e
 - `summary.csv` gives joint and per-window errors in packets, overhead in percent and the fraction of traces over 1%. Pointwise 95% intervals use 5,000 paired bootstrap draws of whole seeds within family or dates for MAWI, keeping rates together. Synthetic means exclude MAWI.
 - `overhead.csv` counts individual traces over 1% before pairing and separately counts workload/rate means over 1%. The [plot](analysis/plot_shared_settings.py) exports joint gaps and per-window gap changes to PDF and PNG.
 
+### Vary the tuning seeds for the revised policies
+
+The [tuning analysis](analysis/immediate_sensitivity.py) keeps the 144 deployment traces fixed and reselects single settings for immediate recovery (`prompt`) and per-departure depth (`instant`). It reads the original tuning grids, the earlier 72-run joint experiment and the paired deployment directory. Use a new output directory.
+
+```sh
+.venv/bin/python -m analysis.immediate_sensitivity build/immediate-RUN_ID build/joint-RUN_ID build/immediate-online-RUN_ID build/immediate-sensitivity
+/usr/bin/python3 -m analysis.plot_immediate_sensitivity build/immediate-sensitivity
+```
+
+The alternative pools are seeds 291–298 for controlled queues, 301–308 for fan-in and 311–318 for batches. Each of the 56 three-seed subsets per family applies at all rates. At each rate, minimize mean tuning MAE under a 1% mean overhead cap, breaking ties by overhead and then label. Tune for 50 ms, 10 ms and the equal-weight average separately.
+
+- Each `seed-*.csv` gives one run's scores. In `plans.csv`, `both` replaces the original tuning errors and overheads. `cost_only` replaces overhead for eligibility and tie breaking. `error_only` replaces just the errors. The original selections remain separate.
+- `traces.csv` scores each distinct selection on both traces of every test pair in its condition. `subsets.csv` gives each subset's results by rate and across rates. Errors are in packets and overhead is in percent. The `over` counts sum individual joint-setting traces above 1%. Gaps subtract immediate recovery from per-departure depth. The extra error from sharing equals joint MAE minus the mean of the two specialist errors.
+- `summary.csv` reports ranges, medians and signs. It combines one triple per family in all 175,616 ways after averaging rates. `rankings.csv` counts joint winners across the three selection rules for the same combinations. The [plot](analysis/plot_immediate_sensitivity.py) shows sensitivity to overlapping tuning samples. Its ranges are distinct from confidence intervals over test seeds.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

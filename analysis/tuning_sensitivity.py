@@ -39,15 +39,20 @@ def tuning_sets(workload):
 def score_seed(source, folder, rate, seed):
     cfg = yaml.safe_load((source / "config.yaml").read_text())
     trace = load_trace(source / str(rate) / f"test-{seed}")
-    scores = window_scores(trace, cfg, rate, candidates(cfg), LOOKBACKS)
+    write_seed_scores(trace, cfg, rate, candidates(cfg), folder / f"seed-{seed}.csv")
+    print(f"Scored tuning seed {seed} at {rate}", flush=True)
+
+
+def write_seed_scores(trace, cfg, rate, policies, path):
+    """Store one event-weighted calibration score per setting on a single trace."""
+    scores = window_scores(trace, cfg, rate, policies, LOOKBACKS)
     write_csv(
-        folder / f"seed-{seed}.csv",
+        path,
         (
             dict(policy=p, cost=b, **{f"mae{ms}": m[ms] for ms in LOOKBACKS})
             for p, m, b in scores
         ),
     )
-    print(f"Scored tuning seed {seed} at {rate}", flush=True)
 
 
 def read_seed(path):
@@ -135,7 +140,7 @@ def score_test(run, kinds, queue, original_bytes, patterns):
 
 def paired_scores(choices, budgets, metrics):
     for (subset, mode), budget in budgets.items():
-        row = dict(subset=subset, mode=mode, budget=budget)
+        row = {"subset": subset, "mode": mode, "budget": budget}
         scores = {}
         for family in FAMILIES:
             long, shared, short = [
@@ -143,15 +148,15 @@ def paired_scores(choices, budgets, metrics):
             ]
             joint = loss(shared["mae50"], shared["mae10"], 50)
             separate = loss(long["mae50"], short["mae10"], 50)
-            scores[family] = dict(
-                mae50=shared["mae50"],
-                mae10=shared["mae10"],
-                joint=joint,
-                separate=separate,
-                extra=joint - separate,
-                cost=shared["cost"],
-                separate_cost=(long["cost"] + short["cost"]) / 2,
-            )
+            scores[family] = {
+                "mae50": shared["mae50"],
+                "mae10": shared["mae10"],
+                "joint": joint,
+                "separate": separate,
+                "extra": joint - separate,
+                "cost": shared["cost"],
+                "separate_cost": (long["cost"] + short["cost"]) / 2,
+            }
             row.update({f"{family}_{k}": v for k, v in scores[family].items()})
         for key, value in scores["gated"].items():
             row[key] = scores["ratelevel"][key] - value
@@ -186,51 +191,56 @@ def replay_cell(output, source, workload, rate, schedule):
     ]
 
 
-def pool_rates(rows):
+def pool_rates(rows, *, totals=()):
     groups = defaultdict(list)
     for row in rows:
         groups[row["workload"], row["mode"], row["subset"]].append(row)
     for (workload, mode, subset), group in groups.items():
         if sorted(r["service_pps"] for r in group) != list(RATES):
             raise ValueError("each tuning set must cover all service rates")
-        keys = dict(workload=workload, service_pps="all", subset=subset, mode=mode)
-        yield dict(**keys, **{k: fmean(r[k] for r in group) for k in group[0] if k not in keys})
+        keys = {"workload": workload, "service_pps": "all", "subset": subset, "mode": mode}
+        for k in group[0]:
+            if k not in keys:
+                aggregate = sum if k in totals else fmean
+                keys[k] = aggregate(r[k] for r in group)
+        yield keys
 
 
 def distribution(original, values):
     n = len(values)
     negative = sum(x < 0 for x in values)
     positive = sum(x > 0 for x in values)
-    return dict(
-        original=original,
-        combinations=n,
-        minimum=min(values),
-        median=median(values),
-        maximum=max(values),
-        negative=negative,
-        tied=n - negative - positive,
-        positive=positive,
-    )
+    return {
+        "original": original,
+        "combinations": n,
+        "minimum": min(values),
+        "median": median(values),
+        "maximum": max(values),
+        "negative": negative,
+        "tied": n - negative - positive,
+        "positive": positive,
+    }
 
 
-def summarize(rows):
+def summarize(rows, *, modes=MODES, totals=()):
     """Cross independent workload choices only after averaging rates within a tuning set."""
     groups = defaultdict(dict)
     for row in rows:
         groups[row["mode"], row["service_pps"], row["workload"]][row["subset"]] = row
-    for mode, rate in product(MODES, (*RATES, "all")):
+    for mode, rate in product(modes, (*RATES, "all")):
         strata = [groups[mode, rate, w] for w in WORKLOADS]
         for metric in strata[0]["original"]:
             if metric in ("subset", "mode", "service_pps", "workload"):
                 continue
             original = [s["original"][metric] for s in strata]
             values = [[r[metric] for k, r in s.items() if k != "original"] for s in strata]
-            key = dict(mode=mode, service_pps=rate, metric=metric)
+            key = {"mode": mode, "service_pps": rate, "metric": metric}
             for name, ref, scores in zip(WORKLOADS, original, values, strict=True):
                 yield dict(**key, workload=name, **distribution(ref, scores))
             if rate == "all":
-                combined = [fmean(combo) for combo in product(*values)]
-                yield dict(**key, workload="all", **distribution(fmean(original), combined))
+                aggregate = sum if metric in totals else fmean
+                combined = [aggregate(combo) for combo in product(*values)]
+                yield dict(**key, workload="all", **distribution(aggregate(original), combined))
 
 
 def evaluate(source, output, workers):
