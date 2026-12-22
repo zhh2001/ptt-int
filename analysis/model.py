@@ -1,5 +1,5 @@
 """Integer port model shared by BMv2 conformance tests and trace replay."""
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 
 from control.generate_p4_params import rate_threshold
 
@@ -35,7 +35,7 @@ class Port:
     initialized: int = 0
     report_code: int | None = None
 
-    def step(self, q, now, cfg, can_insert=True, *, fixed=None):
+    def step(self, q, now, cfg, can_insert=True, *, fixed=None, immediate_recovery=False):
         p, f = cfg["predictor"], cfg["fsm"]
         if not self.initialized:
             self.prev_q, self.last_epoch, self.initialized = q, now, 1
@@ -68,7 +68,7 @@ class Port:
                 if watch is None and self.state == 0 and cfg.get("change", {}).get("fast_watch"):
                     enter_watch |= q + p["far_horizon"] * delta >= threshold
                 target = 2 if enter_burst else (1 if enter_watch else 0)
-                if target >= self.state:
+                if immediate_recovery or target >= self.state:
                     self.state, self.recovery_count = target, 0
                 else:
                     self.recovery_count += 1

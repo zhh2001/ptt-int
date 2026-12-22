@@ -48,7 +48,15 @@ def choices(points, target, share):
     combined = query_points(points, share)
     curve = frontier(combined)
     best = min((p for p in combined if p.cost <= CAP), key=lambda p: (p.mae, p.cost, p.label))
-    yield "matched", target, weights(curve, target)
+    matched = curve
+    if target > curve[-1].cost and curve[-1].mae == 0:
+        # Match the target on the zero-error plateau. Capped choices stop at its start.
+        zero = {}
+        for p in sorted(combined, key=lambda p: (p.cost, p.label)):
+            if p.mae == 0:
+                zero.setdefault(p.cost, p)
+        matched = list(zero.values())
+    yield "matched", target, weights(matched, target)
     yield "cap", CAP, weights(curve, min(CAP, curve[-1].cost))
     yield "single", CAP, [(best, 1.0)]
 
@@ -61,20 +69,25 @@ def selections(scores, *, rates=RATES, shares=SHARES):
             *(frontier(scores[rate, ms, f])[-1].cost for ms in LOOKBACKS for f in FAMILIES),
         )
         for family in FAMILIES:
-            points = {ms: scores[rate, ms, family] for ms in (50, 10)}
-            for share in shares:
-                for mode, budget, pair in choices(points, target, share):
-                    for vertex, probability in pair:
-                        yield dict(
-                            service_pps=rate,
-                            plan=f"{mode}-{share}",
-                            family=family,
-                            budget=budget,
-                            policy=vertex.label,
-                            probability=probability,
-                            tune_cost=vertex.cost,
-                            tune_mae=vertex.mae,
-                        )
+            yield from plan_rows(scores, rate, family, target, shares)
+
+
+def plan_rows(scores, rate, family, target, shares):
+    """Select each query mix using the supplied common cost for this condition."""
+    points = {ms: scores[rate, ms, family] for ms in (50, 10)}
+    for share in shares:
+        for mode, budget, pair in choices(points, target, share):
+            for vertex, probability in pair:
+                yield {
+                    "service_pps": rate,
+                    "plan": f"{mode}-{share}",
+                    "family": family,
+                    "budget": budget,
+                    "policy": vertex.label,
+                    "probability": probability,
+                    "tune_cost": vertex.cost,
+                    "tune_mae": vertex.mae,
+                }
 
 
 def freeze(source, root):
@@ -110,16 +123,18 @@ def assignments(root):
     return groups
 
 
-def score_group(folder, rate, family, seeds, plans, kinds):
+def score_group(folder, rate, family, seeds, plans, kinds, source=None):
     cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
-    location = folder / str(rate) / family
+    location = (source or folder) / str(rate) / family
     online = online_policy(yaml.safe_load((location / "config.yaml").read_text()))
     if plans["single-50", family] != {online: 1.0}:
         raise ValueError(f"expected the equal-weight single setting in {location}")
     for seed in seeds:
         if not (location / f"test-{seed}" / "complete").is_file():
             raise ValueError(f"missing run in {location} for seed {seed}")
-    return collect(folder, rate, cfg, plans, sorted(seeds), kinds, deployment=family)
+    if source is not None:
+        (folder / str(rate) / family).mkdir(exist_ok=True, parents=True)
+    return collect(folder, rate, cfg, plans, sorted(seeds), kinds, source, deployment=family)
 
 
 def with_share(rows):
@@ -143,21 +158,28 @@ def by_workload(scores):
         )
 
 
-def evaluate(root, workers):
+def evaluate(root, workers, *, source=None, grid_factory=candidates):
     cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
-    groups = assignments(root)
+    groups = assignments(source or root)
     jobs = defaultdict(list)
     scores = {}
     with ProcessPoolExecutor(workers) as pool:
         for workload, (_, _, kinds) in WORKLOADS.items():
             folder = root / workload
-            plans = load_plans(folder, cfg, grid_factory=candidates)
+            plans = load_plans(folder, cfg, grid_factory=grid_factory)
             for rate in RATES:
                 for family in FAMILIES:
                     seeds = groups[workload, rate, family]
                     jobs[workload].append(
                         pool.submit(
-                            score_group, folder, rate, family, seeds, plans[rate], kinds
+                            score_group,
+                            folder,
+                            rate,
+                            family,
+                            seeds,
+                            plans[rate],
+                            kinds,
+                            source / workload if source else None,
                         )
                     )
         for name, tasks in jobs.items():
@@ -172,6 +194,7 @@ def evaluate(root, workers):
     )
     write_csv(root / "summary.csv", with_share(means))
     write_csv(root / "differences.csv", with_share(gaps))
+    return scores
 
 
 def main():

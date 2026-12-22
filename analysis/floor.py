@@ -13,6 +13,7 @@ from analysis.frontier import CAPS, Point, frontier, weights
 from analysis.rate_control import grid
 from analysis.reconstruction import event_windows
 from analysis.replay import (
+    DEPTH_POLICIES,
     Policy,
     Sampler,
     level_policy,
@@ -102,7 +103,7 @@ def port_pairs(trace, cfg, rate, policies, windows_ms, score):
             a = Policy("hybrid", (near, min(depth, peak + 1), quiet, watch, fall, "depth"))
             b = Policy("hybrid", (near, effective, quiet, watch, fall, "depth"))
             setting = sampler_config(cfg, rate, p)
-        elif p.name in ("ratelevel", "ratefloor"):
+        elif p.name in DEPTH_POLICIES:
             a, b = level_policy(p, local, (1, 2)), level_policy(p, local, (2, 2))
             # Thresholds above all upstream observations cannot be reached.
             a = Policy(

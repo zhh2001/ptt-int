@@ -35,7 +35,7 @@ def sampler_config(cfg, rate, policy):
         local["watch_depth"] = {"packets": watch, "rule": w_rule}
         local["burst_depth"] = {"packets": burst, "rule": b_rule}
         local["change"] = {"quiet_packets": quiet, "watch_packets": rise, "low_fall_packets": fall}
-    if policy.name in ("gated", "floor", "hybrid", "fast"):
+    if policy.name in ("gated", "floor", "hybrid", "fast", "prompt"):
         local.pop("watch_depth", None)
         local.pop("burst_depth", None)
         if policy.name == "hybrid":

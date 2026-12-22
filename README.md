@@ -622,6 +622,32 @@ For each workload and rate, four seeds run the predictive `single-50` setting an
 
 `conditions.csv` reports errors, overhead and crossing counts by workload and rate. `summary.csv` weights workloads equally. The `joint` score uses one selected history. The `separate` reference weights the 50 ms error of the 0% selection and the 10 ms error of the 100% selection. It assumes a different history for each query. The `extra` column subtracts that reference from the joint score. Test values can be negative because each setting minimizes tuning loss. `differences.csv` reports depth minus predictive estimates with 5,000 paired bootstrap draws of whole seeds within each workload. The [plot](analysis/plot_joint.py) uses the matched comparisons and exports `joint.pdf` and `joint.png`. Run the plotting command with a Python interpreter that has Matplotlib and access to Times New Roman.
 
+### Compare state updates and locate crossings from received reports
+
+The [state update comparison](analysis/immediate.py) reuses the 27 calibration runs and the 72 joint-query test runs. Supply the calibration, fan-in and batch directories used for window tuning and a completed joint experiment. Choose a new output directory. The second command reads the 144 paired runs from the refined single-setting experiment.
+
+```sh
+.venv/bin/python -m analysis.immediate build/immediate-RUN_ID \
+    --holds build/calibration-RUN_ID --fanin build/fanin-RUN_ID \
+    --batches build/batches-RUN_ID --joint build/joint-RUN_ID
+.venv/bin/python -m analysis.crossing_visibility \
+    build/refined-online-RUN_ID build/immediate-RUN_ID
+```
+
+| Policy | State selection | Recovery |
+|---|---|---|
+| `gated` | Growth projections at periodic updates | One level after three lower targets |
+| `ratelevel` | Depth at periodic updates | One level after three lower targets |
+| `prompt` | Growth projections at periodic updates | Select the target immediately |
+| `epoch` | Depth at periodic updates | Select the target immediately |
+| `instant` | Depth at every departure | Select the target immediately |
+
+The replay keeps the original `gated` and `ratelevel` plans. Each new variant searches the original grid independently in each condition, with 40 growth settings or 6,408 depth settings. Both ports still check for a report on every departure, including the first report, the 100 ms refresh and the relaxed threshold for decreases below 64 packets. These variants run in replay only.
+
+Plan suffixes `0`, `50` and `100` give the percentage of 10 ms queries. The rest use 50 ms. The `matched` plans keep the joint experiment's expected tuning cost. If zero error is attainable at lower cost, mix the nearest zero-error settings bracketing the target, breaking equal-cost ties by label. The `cap` mixtures and `single` settings minimize error under 1% and break ties by lower cost. For equal query weights, `steps.csv` reports paired differences as `family` minus `reference`, including the effect of retuning. The reference in `differences.csv` is always `gated`.
+
+The [receiver analysis](analysis/crossing_visibility.py) uses only reported bottleneck depths to trigger an alarm at 96 packets and rearm below 64. It matches alarms to full-log excursions and writes individual outcomes to `alarms.csv`. In `visibility.csv`, coverage includes immediate and late alarms. Delay and departure lag summarize late alarms only. Delay uses the local egress clock and excludes transit time. Reconstruction still uses the full-log window boundaries.
+
 ### Check which departures met a queue-depth threshold
 
 The [threshold analysis](analysis/queue_queries.py) uses two independent collections. It replays the frozen `matched-50` whole-run mixtures on the 72 joint traces. For the 144 refined single-setting deployments, it reads each policy's own received reports. Both use last-value reconstruction without retuning.

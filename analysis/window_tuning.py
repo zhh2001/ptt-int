@@ -27,10 +27,10 @@ def candidates(cfg):
     return (p for p in grid(cfg) if p.name in FAMILIES)
 
 
-def calibration(source, rate, seed):
+def calibration(source, rate, seed, grid_factory=candidates):
     cfg = yaml.safe_load((source / "config.yaml").read_text())
     trace = load_trace(source / str(rate) / f"calibrate-{seed}")
-    scores = list(window_scores(trace, cfg, rate, candidates(cfg), LOOKBACKS))
+    scores = list(window_scores(trace, cfg, rate, grid_factory(cfg), LOOKBACKS))
     print(f"{rate} seed {seed}: {len(scores)} policies", flush=True)
     return scores
 
@@ -48,10 +48,12 @@ def average_runs(rate, runs):
         }
 
 
-def tune(root, sources, workers):
+def tune(root, sources, workers, *, grid_factory=candidates):
     with ProcessPoolExecutor(workers) as pool:
         jobs = {
-            (name, rate): [pool.submit(calibration, path, rate, s) for s in WORKLOADS[name][0]]
+            (name, rate): [
+                pool.submit(calibration, path, rate, s, grid_factory) for s in WORKLOADS[name][0]
+            ]
             for name, path in sources.items()
             for rate in RATES
         }

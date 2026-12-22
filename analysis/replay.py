@@ -7,6 +7,13 @@ from analysis.model import CLOCK_MASK, Port, port_config
 from analysis.reconstruction import Dequeue, read_t1
 from control.generate_p4_params import rate_threshold
 
+DEPTH_POLICIES = {
+    "ratelevel": "levelgated",
+    "ratefloor": "levelfloor",
+    "instant": "direct",
+    "epoch": "sampled",
+}
+
 
 class Policy(NamedTuple):
     name: str
@@ -26,8 +33,7 @@ def level_policy(policy, cfg, port):
         reference = cfg["predictor"]["epoch_us"]
         watch = rate_threshold(watch, w_rule, event, reference, local["epoch_us"])
         burst = rate_threshold(burst, b_rule, event, reference, local["epoch_us"])
-    name = "levelfloor" if policy.name == "ratefloor" else "levelgated"
-    return Policy(name, (watch, burst, quiet, rise, fall))
+    return Policy(DEPTH_POLICIES[policy.name], (watch, burst, quiet, rise, fall))
 
 
 def online_policy(cfg):
@@ -100,7 +106,7 @@ class Sampler:
         # Explicit depth policies carry their own thresholds. Counterfactual
         # samplers must not inherit the deployed policy's triggers.
         if "watch_depth" in cfg and (
-            policy.name in ("ratelevel", "ratefloor", "hybrid") or policy != online_policy(cfg)
+            policy.name in DEPTH_POLICIES or policy.name == "hybrid" or policy != online_policy(cfg)
         ):
             cfg = cfg.copy()
             del cfg["watch_depth"]
@@ -109,9 +115,13 @@ class Sampler:
             near, depth, quiet, watch, fall, rule = policy.args
             cfg = dict(cfg, watch_depth={"packets": depth, "rule": rule})
             policy = Policy("gated", (near, cfg["predictor"]["far_horizon"], quiet, watch, fall))
-        if policy.name in ("ratelevel", "ratefloor"):
+        if policy.name in DEPTH_POLICIES:
             policy = level_policy(policy, cfg, port)
         self.policy = policy
+        self.immediate_recovery = policy.name in ("sampled", "prompt")
+        if self.immediate_recovery:
+            base = "levelgated" if policy.name == "sampled" else "gated"
+            policy = Policy(base, policy.args)
         # A trace captured with change sampling can also replay the original masks.
         self.cfg = cfg.copy()
         self.cfg.pop("change", None)
@@ -164,12 +174,22 @@ class Sampler:
         port, cfg = self.port, self.cfg
         name, args = self.policy
         if self.uses_fsm:
-            return port.step(q, now, cfg, fixed=self.fixed)[0]
+            return port.step(
+                q, now, cfg, fixed=self.fixed, immediate_recovery=self.immediate_recovery
+            )[0]
 
         if name == "full":
             return True
         if name == "periodic":
             emit = port.sample_counter % args[0] == 0
+        elif name == "direct":
+            watch, burst, quiet_limit, watch_limit, fall_limit = args
+            release = cfg["queue"]["release_threshold_packets"]
+            port.state = 2 if q >= burst else int(q >= watch)
+            limit = (quiet_limit, watch_limit, 1)[port.state]
+            if self.last_depth is not None and q < self.last_depth and q < release:
+                limit = fall_limit
+            emit = self.last_depth is None or abs(q - self.last_depth) >= limit
         elif name in ("delta", "directional"):
             rise, fall = args[0], args[-1]
             emit = (
