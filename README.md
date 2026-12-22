@@ -1010,6 +1010,22 @@ The [analysis](analysis/immediate_online.py) reports depth minus predictive gaps
 - `first-pass.csv` includes only pairs with both first attempts complete. It averages within each rate and workload before weighting cells equally. Bootstrap draws resample seeds within each workload across all rates and retain draws with at least one complete pair per cell.
 - `alarms.csv` and `visibility.csv` use only received reports to detect crossings. Complete departure logs supply the true events and reconstruction windows.
 
+### Replay the two state update rules on MAWI arrivals
+
+The [MAWI comparison](analysis/mawi_immediate.py) reuses the original capture directory and the frozen single settings from the paired deployment directory. It runs offline. Both policies see the same complete departure history at both switches. The plotting command uses the system Python with Matplotlib and Times New Roman.
+
+```sh
+.venv/bin/python -m analysis.mawi_immediate build/mawi-run build/immediate-online-RUN_ID build/mawi-comparison
+/usr/bin/python3 -m analysis.plot_mawi_immediate build/mawi-comparison
+```
+
+At each service rate, May 1–3 supply the tuning scores for 40 immediate-recovery and 6,408 per-departure settings. Joint loss averages the 50 and 10 ms MAEs of one history. The separate reference uses the two window-specific selections. Extra error is joint loss minus this reference and can be negative on test dates.
+
+- `tuning.csv` and `plans.csv` give the scores and selections. The numeric plan suffix is the percentage of short queries. `single` and `cap` minimize tuning error under 1% overhead with one setting and a whole-run mixture, respectively. `matched` uses the highest common tuning cost up to 1% across policies and objectives, interpolating between zero-error settings on a plateau.
+- `ties.csv` counts exact ties for minimum short-window error under the cap. `tiesingle-100` breaks those ties by long-window error before cost. Only the short-window reference changes.
+- `daily.csv` and `summary.csv` report errors in packets and overhead in percent for June 1–8. Each synthetic source transfers its three single-setting selections per rate and policy unchanged. Differences subtract immediate recovery from per-departure depth. Runs weight crossings equally, then rates and dates receive equal weight. The 5,000 paired bootstrap draws keep all rates together by date.
+- `events.csv` retains the locally tuned single-setting scores by crossing. `strata_daily.csv` and `strata.csv` separate segments with and without extra dilation. Contributions use every date. Conditional comparisons require both groups at each rate. The [plot](analysis/plot_mawi_immediate.py) reads `summary.csv` and exports PDF and PNG.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

@@ -151,19 +151,22 @@ def calibrate(root):
             )
 
 
+def tuning_scores(root, workers, grid_factory=candidates):
+    """Average the three calibration dates at each rate before selecting settings."""
+    with ProcessPoolExecutor(workers) as pool:
+        jobs = {
+            (r, d): pool.submit(calibration, root, r, d, grid_factory)
+            for r in RATES
+            for d in TUNE
+        }
+        for r in RATES:
+            yield from average_runs(r, [jobs[r, d].result() for d in TUNE])
+
+
 def tune(root, workers):
     folder = root / "mawi"
     folder.mkdir()
-    with ProcessPoolExecutor(workers) as pool:
-        jobs = {(r, d): pool.submit(calibration, root, r, d) for r in RATES for d in TUNE}
-        write_csv(
-            folder / "tuning.csv",
-            (
-                row
-                for r in RATES
-                for row in average_runs(r, [jobs[r, d].result() for d in TUNE])
-            ),
-        )
+    write_csv(folder / "tuning.csv", tuning_scores(root, workers))
     write_csv(folder / "plans.csv", selections(objectives(folder), shares=(50,)))
     prepare(
         root,

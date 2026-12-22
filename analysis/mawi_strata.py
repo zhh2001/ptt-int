@@ -81,7 +81,7 @@ def split_rates(data, common_only):
     return parts
 
 
-def strata(rows):
+def strata(rows, *, metrics=METRICS):
     """Use paired dates for conditional means and all dates for additive contributions."""
     fields = ("date", "study", "window_ms", "family")
     for key, data in group(rows, *fields).items():
@@ -93,7 +93,7 @@ def strata(rows):
                 continue
             for rate, split in parts.items():
                 total = len(split[BASE]) + len(split[STRETCHED])
-                for metric in METRICS:
+                for metric in metrics:
                     values = {
                         k: fsum(r[metric] for r in part) / (total if additive else len(part))
                         for k, part in split.items()
@@ -119,25 +119,23 @@ KEYS = ("analysis", "study", "window_ms", "metric", "stratum")
 COUNTS = ("base_events", "stretched_events")
 
 
-def date_gaps(rows):
+def date_gaps(rows, *, families=FAMILIES, keys=KEYS, counts=COUNTS):
     """Pair policy scores by date and rate, giving each rate equal weight."""
-    for key, data in group(rows, *KEYS, "date").items():
+    for key, data in group(rows, *keys, "date").items():
         cells = {(r["family"], r["service_pps"]): r for r in data}
         for rate in (*RATES, "all"):
             rates = RATES if rate == "all" else (rate,)
-            p, d = [fmean(cells[f, r]["value"] for r in rates) for f in FAMILIES]
-            counts = {k: sum(cells[FAMILIES[0], r][k] for r in rates) for k in COUNTS}
+            p, d = [fmean(cells[f, r]["value"] for r in rates) for f in families]
             yield dict(
-                zip((*KEYS, "date"), key),
+                zip((*keys, "date"), key),
                 service_pps=rate,
-                **counts,
-                gated=p,
-                ratelevel=d,
+                **{k: sum(cells[families[0], r][k] for r in rates) for k in counts},
+                **{families[0]: p, families[1]: d},
                 difference=d - p,
             )
 
 
-def summarize(rows, *, keys=(*KEYS, "service_pps"), counts=COUNTS):
+def summarize(rows, *, keys=(*KEYS, "service_pps"), counts=COUNTS, families=FAMILIES):
     """Resample whole dates and omit one whole date at a time."""
     draws = {}
     for key, data in group(rows, *keys).items():
@@ -151,7 +149,7 @@ def summarize(rows, *, keys=(*KEYS, "service_pps"), counts=COUNTS):
             zip(keys, key),
             dates=len(dates),
             **{k: sum(r[k] for r in data) for k in counts},
-            **{f: fmean(r[f] for r in data) for f in FAMILIES},
+            **{f: fmean(r[f] for r in data) for f in families},
             **paired_interval([fmean(gaps.values()), *boot]),
             loo_min=min(loo),
             loo_max=max(loo),

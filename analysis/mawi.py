@@ -34,10 +34,16 @@ def score_record(scores, ms, queue):
     return dict(**band_totals(errors, release, crossing), **scores[ms, release])
 
 
-def replay_date(folder, cfg, plans, rate, date):
-    """Replay each frozen setting once on the complete two-port history."""
+def capture_path(folder, rate, date):
+    """Find the one completed capture for a date and service rate."""
     paths = [folder / str(rate) / f / f"test-{date}" for f in FAMILIES]
     (path,) = [p for p in paths if (p / "complete").exists()]
+    return path
+
+
+def replay_date(folder, cfg, plans, rate, date):
+    """Replay each frozen setting once on the complete two-port history."""
+    path = capture_path(folder, rate, date)
     active = online_policy(yaml.safe_load((path.parent / "config.yaml").read_text()))
     if plans["single-50", path.parent.name] != {active: 1.0}:
         raise ValueError(f"unexpected active sampler in {path}")
