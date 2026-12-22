@@ -1041,6 +1041,22 @@ The main output covers the 72 deployment pairs. The optional `mawi/` output uses
 - `pairs.csv` and `summary.csv` give both rules' separate-query error, joint error, extra error and overhead. Gaps subtract immediate recovery from per-departure depth. Pointwise 95% intervals resample seeds within each traffic family or dates for MAWI, keeping rates and policies paired.
 - `ranges.csv` gives the minimum and maximum gaps attainable by choosing one tied specialist independently per policy, window, workload and rate. For a fixed joint gap, subtract the maximum separate-query gap to get the minimum extra error gap. These ranges describe selection sensitivity on fixed traces.
 
+### Choose one setting per service rate across traffic families
+
+The [shared-settings analysis](analysis/shared_settings.py) compares PTT-INT with immediate recovery (`prompt`) and per-departure depth (`instant`). It uses the 27 synthetic tuning runs, both traces of each of the 72 deployment pairs, and the 24 MAWI test captures. The MAWI comparison directory supplies only the frozen local reference. Use a new output directory.
+
+```sh
+.venv/bin/python -m analysis.shared_settings build/immediate-RUN_ID build/immediate-online-RUN_ID build/mawi-run build/mawi-comparison build/shared-settings
+python3 -m analysis.plot_shared_settings build/shared-settings
+```
+
+At each rate, minimize the mean of 50 and 10 ms MAE, weighting source families equally. Break ties by mean overhead, then policy label. The 1% limit applies to each source family's mean tuning overhead. Modes ending in `_mean` limit only the average across sources.
+
+- `choices.csv` lists each setting, sources and tuning scores. `local` uses the original single setting per family and rate. `shared` pools controlled queues, fan-in and batches and transfers the same settings to MAWI. `heldout` tunes on two synthetic families and tests on the third.
+- `traces.csv` scores each distinct setting once per full trace. `pairs.csv` averages both traces of a deployment pair or uses one capture per MAWI date and rate. Gaps subtract PTT-INT from depth. Changes subtract the corresponding local score or gap on the same traces.
+- `summary.csv` gives joint and per-window errors in packets, overhead in percent and the fraction of traces over 1%. Pointwise 95% intervals use 5,000 paired bootstrap draws of whole seeds within family or dates for MAWI, keeping rates together. Synthetic means exclude MAWI.
+- `overhead.csv` counts individual traces over 1% before pairing and separately counts workload/rate means over 1%. The [plot](analysis/plot_shared_settings.py) exports joint gaps and per-window gap changes to PDF and PNG.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
