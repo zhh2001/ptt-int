@@ -19,7 +19,7 @@ from analysis.mawi import capture_path
 from analysis.mawi_strata import date_gaps, strata, summarize
 from analysis.reconstruction import measure_events
 from analysis.shapes import expectation
-from analysis.window_tuning import CAP, objectives
+from analysis.window_tuning import CAP, objectives, specialist_ties
 from experiments.immediate import FAMILIES, SEEDS
 from experiments.mawi import SIZE, TEST, tuning_scores
 from experiments.transfer import RATES
@@ -49,17 +49,15 @@ def common_target(scores, rate):
 def short_ties(scores, rate, family):
     """Use long-window error only among exact short-window minima under the cap."""
     long = {p.label: p.mae for p in scores[rate, 50, family]}
-    eligible = [p for p in scores[rate, 10, family] if p.cost <= CAP]
-    best = min(p.mae for p in eligible)
-    tied = [p for p in eligible if p.mae == best]
-    winner = min(tied, key=lambda p: (long[p.label], p.cost, p.label))
+    tied = specialist_ties(scores, rate, family, 10)
+    winner = tied[0]
     return {
         "service_pps": rate,
         "family": family,
         "ties": len(tied),
         "policy": winner.label,
         "tune_cost": winner.cost,
-        "mae10": best,
+        "mae10": winner.mae,
         "mae50": long[winner.label],
     }
 

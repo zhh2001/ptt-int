@@ -1026,6 +1026,21 @@ At each service rate, May 1–3 supply the tuning scores for 40 immediate-recove
 - `daily.csv` and `summary.csv` report errors in packets and overhead in percent for June 1–8. Each synthetic source transfers its three single-setting selections per rate and policy unchanged. Differences subtract immediate recovery from per-departure depth. Runs weight crossings equally, then rates and dates receive equal weight. The 5,000 paired bootstrap draws keep all rates together by date.
 - `events.csv` retains the locally tuned single-setting scores by crossing. `strata_daily.csv` and `strata.csv` separate segments with and without extra dilation. Contributions use every date. Conditional comparisons require both groups at each rate. The [plot](analysis/plot_mawi_immediate.py) reads `summary.csv` and exports PDF and PNG.
 
+### Check ties among window-specific settings
+
+The [specialist comparison](analysis/specialist_ties.py) keeps the jointly tuned single settings fixed. It reads the original grid scores and replays every setting tied for the lowest 50 or 10 ms tuning MAE within the 1% cap. Use a fresh output directory. Omit `--mawi` to run only the paired deployment analysis.
+
+```sh
+.venv/bin/python -m analysis.specialist_ties build/immediate-RUN_ID build/immediate-online-RUN_ID build/specialist-comparison --mawi build/mawi-run build/mawi-comparison
+```
+
+The main output covers the 72 deployment pairs. The optional `mawi/` output uses the same analysis on one capture per rate and date.
+
+- `candidates.csv` marks the settings chosen by two rules. On an exact tie, `cost` favors lower tuning overhead. `other` favors lower tuning error on the other window, then lower overhead. Both use the policy label to break any remaining tie.
+- `traces.csv` records each distinct setting's error and overhead on each full trace. `settings.csv` averages over all traces in a condition before comparing tied candidates. One specialist applies to all seeds or dates in that condition.
+- `pairs.csv` and `summary.csv` give both rules' separate-query error, joint error, extra error and overhead. Gaps subtract immediate recovery from per-departure depth. Pointwise 95% intervals resample seeds within each traffic family or dates for MAWI, keeping rates and policies paired.
+- `ranges.csv` gives the minimum and maximum gaps attainable by choosing one tied specialist independently per policy, window, workload and rate. For a fixed joint gap, subtract the maximum separate-query gap to get the minimum extra error gap. These ranges describe selection sensitivity on fixed traces.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:

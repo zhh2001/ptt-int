@@ -51,14 +51,15 @@ def reference_settings(root):
     return settings
 
 
-def sharing_pairs(scores):
-    """Average both directions of each cross-replay before forming the depth gap."""
+def sharing_pairs(scores, *, shared_trace=False):
+    """Pair samplers on the same trace or average both directions of a cross-replay."""
     pred, depth = FAMILIES
     for key, data in group(scores, *online.PAIR).items():
         pair = dict(zip(online.PAIR, key, strict=True))
+        expected = {data[0]["deployed"]} if shared_trace else set(FAMILIES)
         for family in FAMILIES:
             rows = [r for r in data if r["sampler"] == family]
-            if len(rows) != 2 or {r["deployed"] for r in rows} != set(FAMILIES):
+            if len(rows) != len(expected) or {r["deployed"] for r in rows} != expected:
                 raise ValueError(f"incomplete cross-replay for {key}")
             for metric in COMPONENTS:
                 pair[f"{family}_{metric}"] = fmean(r[metric] for r in rows)

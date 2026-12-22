@@ -83,6 +83,18 @@ def objectives(folder):
     return points
 
 
+def specialist_ties(scores, rate, family, ms):
+    """Order exact minima by the other query's error, then overhead and label."""
+    other = {50: 10, 10: 50}[ms]
+    secondary = {p.label: p.mae for p in scores[rate, other, family]}
+    eligible = [p for p in scores[rate, ms, family] if p.cost <= CAP]
+    best = min(p.mae for p in eligible)
+    return sorted(
+        (p for p in eligible if p.mae == best),
+        key=lambda p: (secondary[p.label], p.cost, p.label),
+    )
+
+
 def add_penalties(rows):
     """Compare a plan to tuning for the scored window on the same seed and pattern."""
     by_plan = {
