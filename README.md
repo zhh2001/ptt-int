@@ -642,7 +642,7 @@ The [state update comparison](analysis/immediate.py) reuses the 27 calibration r
 | `epoch` | Depth at periodic updates | Select the target immediately |
 | `instant` | Depth at every departure | Select the target immediately |
 
-The replay keeps the original `gated` and `ratelevel` plans. Each new variant searches the original grid independently in each condition, with 40 growth settings or 6,408 depth settings. Both ports still check for a report on every departure, including the first report, the 100 ms refresh and the relaxed threshold for decreases below 64 packets. These variants run in replay only.
+The replay keeps the original `gated` and `ratelevel` plans. Each new variant searches the original grid independently in each condition, with 40 growth settings or 6,408 depth settings. Both ports still check for a report on every departure, including the first report, the 100 ms refresh and the relaxed threshold for decreases below 64 packets. This comparison uses replay. The paired deployment experiment below tests two of the variants on fresh traffic.
 
 Plan suffixes `0`, `50` and `100` give the percentage of 10 ms queries. The rest use 50 ms. The `matched` plans keep the joint experiment's expected tuning cost. If zero error is attainable at lower cost, mix the nearest zero-error settings bracketing the target, breaking equal-cost ties by label. The `cap` mixtures and `single` settings minimize error under 1% and break ties by lower cost. For equal query weights, `steps.csv` reports paired differences as `family` minus `reference`, including the effect of retuning. The reference in `differences.csv` is always `gated`.
 
@@ -983,6 +983,33 @@ The primary comparison scores each deployment's received records against its own
 - `workloads.csv` averages the joint error gaps on fan-in and batches, then subtracts the controlled-queue gap. The 95% intervals use 5,000 bootstrap draws. Each draw resamples seeds independently within workloads, keeping all rates and both deployments together.
 - `first-pass.csv` repeats the 2,000 packets/s comparison for pairs in which both runs completed on the first attempt. The main comparison retains every scheduled pair. The subset interval requires at least two pairs.
 
+### Deploy immediate recovery and per-departure depth in pairs
+
+The [runner](experiments/immediate.py) reads the state update comparison above. It freezes the three single-setting objectives for each policy and condition before sending traffic. The 18 joint settings use equal weights for 50 and 10 ms under a 1% tuning cap. The 36 window-specific selections serve as replay references.
+
+```sh
+make build/bin/p4ctl
+.venv/bin/python -m experiments.immediate build/immediate-RUN_ID
+.venv/bin/python -m analysis.immediate_online build/immediate-online-RUN_ID
+python3 -m analysis.plot_immediate_online build/immediate-analysis-RUN_ID
+```
+
+The first two Python commands print their output directories. Use `--prepare-only` on the runner to freeze the schedules and compile the pipelines without sending packets. To start or resume a prepared schedule, run `sudo .venv/bin/python -B -m experiments.immediate build/immediate-online-RUN_ID --collect`.
+
+Both modes use the same packet format, directional reporting rules and maximum silence interval. The flags below require `low_fall_packets` and are mutually exclusive with the fast WATCH and high-depth options.
+
+- `prompt` sets `change.immediate_recovery`. On a normal update the port assigns the projected target, including a direct drop from BURST to QUIET. Gap and idle reset rules stay in effect.
+- `instant` sets `change.per_departure` and requires both `watch_depth` and `burst_depth`. Every departure selects its state from the current depth before testing for a report, including the first packet and packets following a reset. BURST takes priority. The periodic projection remains in the record and plays no role in this decision.
+
+Each workload has eight new seeds at 500, 1,000 and 2,000 packets/s. Controlled queues use 351 through 358, fan-in 361 through 368 and random batches 371 through 378. The 72 adjacent pairs share arrival plans and balance the first sampler in each condition. Capture timeouts retain the incomplete attempt and repeat its schedule and configuration.
+
+The [analysis](analysis/immediate_online.py) reports depth minus predictive gaps. Positive error gaps favor prediction. The following outputs distinguish receiver measurements and replay.
+
+- `summary.csv` reports actual deployment errors, the mean of both within-trace contrasts, their residual, link overhead and crossing counts. `workloads.csv` contrasts the average of the two multiflow gaps with the controlled gap.
+- `sharing.csv` reports both policies on both traces per pair. Separate error averages the two window-specific reference errors. Extra error subtracts that reference from the joint score. The two gaps sum to the fixed-trace joint gap. The [plot](analysis/plot_immediate_online.py) reads this file and `summary.csv`.
+- `first-pass.csv` includes only pairs with both first attempts complete. It averages within each rate and workload before weighting cells equally. Bootstrap draws resample seeds within each workload across all rates and retain draws with at least one complete pair per cell.
+- `alarms.csv` and `visibility.csv` use only received reports to detect crossings. Complete departure logs supply the true events and reconstruction windows.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
@@ -1047,7 +1074,7 @@ Timestamps are switch-local microseconds; the wire field wraps after approximate
 | Maximum silence                  | 100,000 µs                             |
 | Maximum hop records              | 8                                      |
 
-Sampling tests the counter before incrementing, so a new port's first packet is selected. The instantaneous queue threshold changes the FSM only at a normal observation epoch. Initialization starts in QUIET; a long gap clears growth while retaining state and recovery evidence. Idle reset clears growth, state, and recovery only when the queue is below the release threshold. Freshness does not change the FSM and advances its timestamp only on successful insertion.
+Sampling tests the counter before incrementing, so a new port's first packet is selected. In the default mode, the instantaneous queue threshold changes the FSM only at a normal observation epoch. Initialization starts in QUIET; a long gap clears growth while retaining state and recovery evidence. Idle reset clears growth, state, and recovery only when the queue is below the release threshold. Freshness does not change the FSM and advances its timestamp only on successful insertion.
 
 To build a different configuration without replacing the default artifact:
 

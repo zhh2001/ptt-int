@@ -46,8 +46,12 @@ def online_policy(cfg):
             if "burst_depth" in cfg:
                 w, b = cfg["watch_depth"], cfg["burst_depth"]
                 name = "ratefloor" if c.get("watch_at_release") else "ratelevel"
+                if c.get("per_departure"):
+                    name = "instant"
                 return Policy(name, (w["packets"], b["packets"], *args[2:],
                                      c["low_fall_packets"], w["rule"], b["rule"]))
+            if c.get("immediate_recovery"):
+                return Policy("prompt", (*args, c["low_fall_packets"]))
             if c.get("fast_watch"):
                 return Policy("fast", (*args, c["low_fall_packets"]))
             if "watch_depth" in cfg and not c.get("watch_at_release"):

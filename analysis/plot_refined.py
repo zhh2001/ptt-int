@@ -13,16 +13,46 @@ from experiments.transfer import RATES
 NAMES = {"holds": "Controlled", "fanin": "Fan-in", "batches": "Batch"}
 
 
-def plot(folder):
-    scores = {
-        (r["workload"], r["service_pps"], r["metric"], r["contrast"]): r
-        for r in read(folder / "summary.csv")
-    }
+def group_labels():
     groups = []
     for workload, label in NAMES.items():
         groups.append((workload, "all", f"{label} mean"))
         groups.extend((workload, str(rate), f"{rate:,}") for rate in RATES)
     groups.append(("all", "all", "Overall mean"))
+    return groups
+
+
+def plot_intervals(ax, groups, scores, styles):
+    ax.grid(axis="x", color="0.90", lw=0.5)
+    ax.axvline(0, color="0.3", lw=0.75)
+    ax.tick_params(axis="y", pad=4)
+    for y, (workload, rate, _) in enumerate(groups):
+        if rate == "all":
+            ax.axhspan(y - 0.5, y + 0.5, color="0.945", zorder=0)
+        for i, (contrast, (name, marker, color)) in enumerate(styles.items()):
+            r = scores[workload, rate, contrast]
+            value, low, high = (float(r[k]) for k in ("difference", "lo95", "hi95"))
+            ax.errorbar(
+                value,
+                y + (i - 0.5) * 0.36,
+                xerr=[[value - low], [high - value]],
+                fmt=marker,
+                color=color,
+                ms=3.8 if rate == "all" else 3,
+                capsize=1.6,
+                elinewidth=0.85,
+                capthick=0.75,
+                label=name if y == 0 else None,
+            )
+    ax.margins(x=0.08)
+
+
+def plot(folder):
+    scores = {
+        (r["workload"], r["service_pps"], r["metric"], r["contrast"]): r
+        for r in read(folder / "summary.csv")
+    }
+    groups = group_labels()
     style()
     fig, axes = plt.subplots(1, 2, figsize=(5.5, 4.4), sharey=True)
     fig.subplots_adjust(left=0.202, right=0.955, top=0.855, bottom=0.115, wspace=0.14)
@@ -38,28 +68,8 @@ def plot(folder):
     ):
         ax.set_title(title, fontsize=9)
         ax.set_xlabel(f"Depth − predictive ({units})")
-        ax.grid(axis="x", color="0.90", lw=0.5)
-        ax.axvline(0, color="0.3", lw=0.75)
-        ax.tick_params(axis="y", pad=4)
-        for y, (workload, rate, _) in enumerate(groups):
-            if rate == "all":
-                ax.axhspan(y - 0.5, y + 0.5, color="0.945", zorder=0)
-            for i, (contrast, (name, marker, color)) in enumerate(STYLES.items()):
-                r = scores[workload, rate, metric, contrast]
-                value, low, high = (float(r[k]) for k in ("difference", "lo95", "hi95"))
-                ax.errorbar(
-                    value,
-                    y + (i - 0.5) * 0.36,
-                    xerr=[[value - low], [high - value]],
-                    fmt=marker,
-                    color=color,
-                    ms=3.8 if rate == "all" else 3,
-                    capsize=1.6,
-                    elinewidth=0.85,
-                    capthick=0.75,
-                    label=name if y == 0 else None,
-                )
-        ax.margins(x=0.08)
+        values = {(w, r, c): row for (w, r, m, c), row in scores.items() if m == metric}
+        plot_intervals(ax, groups, values, STYLES)
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", ncol=2, frameon=False, handletextpad=0.3)
     return fig

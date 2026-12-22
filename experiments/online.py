@@ -27,7 +27,7 @@ TRAFFIC = {"holds": PairedTraffic, "batches": BatchTraffic}
 SEEDS = {"holds": tuple(range(271, 279)), "batches": tuple(range(281, 289))}
 
 
-def schedule(seeds_by_workload=SEEDS, rates=RATES):
+def schedule(seeds_by_workload=SEEDS, rates=RATES, *, families=FAMILIES):
     """Keep deployments adjacent and balance which sampler runs first in each cell."""
     rng = random.Random(2027)
     pairs = []
@@ -35,7 +35,7 @@ def schedule(seeds_by_workload=SEEDS, rates=RATES):
         for rate in rates:
             first = set(rng.sample(seeds, len(seeds) // 2))
             for seed in seeds:
-                order = FAMILIES if seed in first else FAMILIES[::-1]
+                order = families if seed in first else families[::-1]
                 pairs.append((workload, rate, seed, order))
     rng.shuffle(pairs)
     for i, (workload, rate, seed, order) in enumerate(pairs, 1):
@@ -59,14 +59,18 @@ def prepare(
     plan="single-1.00",
     runs=None,
     grid_factory=grid,
+    families=FAMILIES,
 ):
     cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
-    write_csv(root / "schedule.csv", schedule() if runs is None else runs)
+    write_csv(
+        root / "schedule.csv",
+        schedule(rates=rates, families=families) if runs is None else runs,
+    )
     records = []
     for name in traffic:
         plans = load_plans(baselines / name, cfg, grid_factory=grid_factory)
         for rate in rates:
-            for family in FAMILIES:
+            for family in families:
                 choices = plans[rate][plan, family]
                 if list(choices.values()) != [1.0]:
                     raise ValueError("expected one frozen configuration per deployment")

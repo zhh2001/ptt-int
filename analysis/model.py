@@ -37,6 +37,9 @@ class Port:
 
     def step(self, q, now, cfg, can_insert=True, *, fixed=None, immediate_recovery=False):
         p, f = cfg["predictor"], cfg["fsm"]
+        change = cfg.get("change", {})
+        immediate_recovery = immediate_recovery or change.get("immediate_recovery", False)
+        direct = change.get("per_departure", False)
         if not self.initialized:
             self.prev_q, self.last_epoch, self.initialized = q, now, 1
             self.trend_q8 = self.recovery_count = self.state = 0
@@ -54,30 +57,34 @@ class Port:
                 delta = max(q - self.prev_q, 0)
                 self.trend_q8 = (self.trend_q8 - self.trend_q8 // divisor
                                  + delta * (256 // divisor))
-                near = q + p["near_horizon"] * self.trend_q8 // 256
-                far = q + p["far_horizon"] * self.trend_q8 // 256
-                threshold = cfg["queue"]["event_threshold_packets"]
-                # Each trigger can use its projection or a configured depth in replay.
-                watch, burst = fixed if fixed is not None else (None, None)
-                if fixed is None and "watch_depth" in cfg:
-                    watch = cfg["watch_depth"]["packets"]
-                    if "burst_depth" in cfg:
-                        burst = cfg["burst_depth"]["packets"]
-                enter_burst = (q >= threshold or near >= threshold) if burst is None else q >= burst
-                enter_watch = far >= threshold if watch is None else q >= watch
-                if watch is None and self.state == 0 and cfg.get("change", {}).get("fast_watch"):
-                    enter_watch |= q + p["far_horizon"] * delta >= threshold
-                target = 2 if enter_burst else (1 if enter_watch else 0)
-                if immediate_recovery or target >= self.state:
-                    self.state, self.recovery_count = target, 0
-                else:
-                    self.recovery_count += 1
-                    if self.recovery_count == f["recovery_epochs"]:
-                        self.state -= 1
-                        self.recovery_count = 0
+                if not direct:
+                    near = q + p["near_horizon"] * self.trend_q8 // 256
+                    far = q + p["far_horizon"] * self.trend_q8 // 256
+                    threshold = cfg["queue"]["event_threshold_packets"]
+                    # Each trigger can use its projection or a configured depth in replay.
+                    watch, burst = fixed if fixed is not None else (None, None)
+                    if fixed is None and "watch_depth" in cfg:
+                        watch = cfg["watch_depth"]["packets"]
+                        if "burst_depth" in cfg:
+                            burst = cfg["burst_depth"]["packets"]
+                    enter_burst = (q >= threshold or near >= threshold) if burst is None else q >= burst
+                    enter_watch = far >= threshold if watch is None else q >= watch
+                    if watch is None and self.state == 0 and change.get("fast_watch"):
+                        enter_watch |= q + p["far_horizon"] * delta >= threshold
+                    target = 2 if enter_burst else (1 if enter_watch else 0)
+                    if immediate_recovery or target >= self.state:
+                        self.state, self.recovery_count = target, 0
+                    else:
+                        self.recovery_count += 1
+                        if self.recovery_count == f["recovery_epochs"]:
+                            self.state -= 1
+                            self.recovery_count = 0
                 self.prev_q = q
             self.last_epoch = now
-        change = cfg.get("change")
+        if direct:
+            watch = cfg["watch_depth"]["packets"]
+            burst = cfg["burst_depth"]["packets"]
+            self.state = 2 if q >= burst else int(q >= watch)
         if change:
             if self.report_code is None:
                 self.report_code = 0

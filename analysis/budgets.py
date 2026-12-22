@@ -30,11 +30,13 @@ def candidates(cfg):
 def sampler_config(cfg, rate, policy):
     """Preserve the nominal far span at the reference rate as a lower bound."""
     local = normalized_config(cfg, rate)
-    if policy.name == "ratelevel":
+    if policy.name in ("ratelevel", "instant"):
         watch, burst, quiet, rise, fall, w_rule, b_rule = policy.args
         local["watch_depth"] = {"packets": watch, "rule": w_rule}
         local["burst_depth"] = {"packets": burst, "rule": b_rule}
         local["change"] = {"quiet_packets": quiet, "watch_packets": rise, "low_fall_packets": fall}
+        if policy.name == "instant":
+            local["change"]["per_departure"] = True
     if policy.name in ("gated", "floor", "hybrid", "fast", "prompt"):
         local.pop("watch_depth", None)
         local.pop("burst_depth", None)
@@ -48,6 +50,8 @@ def sampler_config(cfg, rate, policy):
         local["change"] = {"quiet_packets": quiet, "watch_packets": watch, "low_fall_packets": fall}
         if policy.name == "floor":
             local["change"]["watch_at_release"] = True
+        if policy.name == "prompt":
+            local["change"]["immediate_recovery"] = True
         if policy.name == "fast":
             local["change"]["fast_watch"] = True
         local["port_epoch"].update(near_horizon=near, far_horizon=far * max(1, rate // SERVICE_PPS))

@@ -6,22 +6,29 @@ import random
 import subprocess
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+
 import yaml
-from scapy.all import Ether, IP, UDP, Raw
+from bmv2_runtime import Switch
+from scapy.all import IP, UDP, Ether, Raw
 from scapy.utils import checksum
-from collector.ptt_headers import PTTShim, PTTHop, decode_ptt
+
+from analysis.model import CLOCK_MASK, Port, port_config
+from collector.ptt_headers import PTTHop, PTTShim, decode_ptt
 from control.generate_p4_params import ROOT, generate
 from experiments.queue_trace import read_queue_log
-from bmv2_runtime import Switch
-from analysis.model import Port, CLOCK_MASK, port_config
 
-MACS = dict(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+MACS = {"src": "02:00:00:00:00:01", "dst": "02:00:00:00:00:02"}
 
 
 def packet(q=0, now=1, payload=b"application payload"*4, hops=None, **ip_fields):
-    fields = dict(src=str(ipaddress.IPv4Address(q)), dst=str(ipaddress.IPv4Address(now & 0xFFFFFFFF)),
-                  id=now >> 32, ttl=64)
+    fields = {
+        "src": str(ipaddress.IPv4Address(q)),
+        "dst": str(ipaddress.IPv4Address(now & 0xFFFFFFFF)),
+        "id": now >> 32,
+        "ttl": 64,
+    }
     fields.update(ip_fields)
     dport = 9999
     if hops is not None:
@@ -466,6 +473,52 @@ class ConformanceTests(unittest.TestCase):
                         self.assertEqual(self.model.state, state)
                 finally:
                     self.sw, self.cfg = old_sw, old_cfg
+
+    @contextmanager
+    def change_pipeline(self, **options):
+        cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())
+        cfg["predictor"].update(near_horizon=1, far_horizon=2)
+        cfg["port_epoch"] = {"switch_id": 1, "egress_port": 2, "epoch_us": 2500,
+                             "near_horizon": 1, "far_horizon": 4}
+        cfg["change"] = {"quiet_packets": 6, "watch_packets": 2,
+                         "low_fall_packets": 8, **options}
+        if options.get("per_departure"):
+            cfg["watch_depth"] = {"packets": 64, "rule": "margin"}
+            cfg["burst_depth"] = {"packets": 80, "rule": "depth"}
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "change.yaml"
+            config.write_text(yaml.safe_dump(cfg))
+            old_sw, old_cfg = self.sw, self.cfg
+            with Switch(compile_adapter(d, config)) as sw:
+                self.sw, self.cfg = sw, cfg
+                try:
+                    yield
+                finally:
+                    self.sw, self.cfg = old_sw, old_cfg
+
+    def test_immediate_recovery_skips_watch_only_at_normal_updates(self):
+        with self.change_pipeline(immediate_recovery=True):
+            for q, now, state in ((0, 0, 0), (96, 5000, 2), (2, 9999, 2),
+                                  (2, 10000, 0), (96, 15000, 2), (0, 35001, 2),
+                                  (0, 40001, 0), (96, 45001, 2), (0, 145001, 0)):
+                self.step(q, now)
+                self.assertEqual((self.model.state, self.model.recovery_count), (state, 0))
+
+    def test_depth_selects_state_on_every_departure(self):
+        with self.change_pipeline(per_departure=True):
+            for q, now, state, sent in ((80, 0, 2, True), (79, 0, 1, False),
+                                       (78, 1, 1, True), (63, 2, 0, True),
+                                       (64, 3, 1, False), (66, 4, 1, True),
+                                       (80, 5000, 2, True), (79, 5001, 1, False),
+                                       (78, 5002, 1, True), (96, 105002, 2, True),
+                                       (0, 205002, 0, True), (0, 305002, 0, True)):
+                self.assertEqual(self.step(q, now)[0], sent)
+                self.assertEqual((self.model.state, self.model.recovery_count), (state, 0))
+            # The second port converts the WATCH margin to 32 packets.
+            other = Port()
+            for q, state in ((31, 0), (32, 1), (80, 2), (31, 0)):
+                self.step(q, 123, model=other, port=2)
+                self.assertEqual(other.state, state)
 
     def test_instantaneous_watch_only_from_quiet(self):
         cfg = yaml.safe_load((ROOT / "config/change.yaml").read_text())

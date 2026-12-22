@@ -31,17 +31,38 @@ def event_means(values):
     return fmean(fmean(errors) for errors in values.values())
 
 
-def score_trace(folder, configs, deployed, **keys):
+def score_windows(points, kinds, queue, folder, windows, events=None, meta=None):
+    """Keep event weights and coverage requirements identical for all histories."""
+    errors = {ms: defaultdict(list) for ms in windows}
+    for p, ms, result in measure_events(points, queue, windows, include_same_us=True):
+        if result.coverage != 1:
+            raise ValueError(f"{folder}: incomplete {ms} ms window before {p.port_seq}")
+        kind = kinds[p.port_seq - 1]
+        errors[ms][kind].append(result.mae_packets)
+        if events is not None:
+            events.append(
+                {
+                    **meta,
+                    "kind": kind,
+                    "seq": p.port_seq,
+                    "window_ms": ms,
+                    "points": result.points,
+                    "mae": result.mae_packets,
+                }
+            )
+    if any(set(by_kind) != set(kinds) for by_kind in errors.values()):
+        raise ValueError(f"{folder}: missing traffic pattern in crossing events")
+    return errors
+
+
+def score_trace(folder, configs, deployed, *, specialists=None, **keys):
     trace = load_trace(folder)
     with (folder / "trains.csv").open(newline="") as stream:
-        kinds = [
-            r["kind"] for r in csv.DictReader(stream) for _ in range(int(r["count"]))
-        ]
+        kinds = [r["kind"] for r in csv.DictReader(stream) for _ in range(int(r["count"]))]
     if len(kinds) != len(trace.bottleneck):
         raise ValueError(f"{folder}: inconsistent packet count")
     results, events = [], []
-    for family in FAMILIES:
-        cfg = configs[family]
+    for family, cfg in configs.items():
         actual = family == deployed
         policy = online_policy(cfg)
         if policy.name != family:
@@ -51,28 +72,17 @@ def score_trace(folder, configs, deployed, **keys):
         points = trace.bottleneck if actual else run.points
         extra = trace.measured_bytes if actual else sum(run.extra_bytes)
         meta = dict(**keys, deployed=deployed, sampler=family)
-        errors = {ms: defaultdict(list) for ms in WINDOWS}
-        for p, ms, result in measure_events(
-            points, cfg["queue"], WINDOWS, include_same_us=True
-        ):
-            if result.coverage != 1:
-                raise ValueError(
-                    f"{folder}: incomplete {ms} ms window before {p.port_seq}"
-                )
-            kind = kinds[p.port_seq - 1]
-            errors[ms][kind].append(result.mae_packets)
-            events.append(
-                dict(
-                    **meta,
-                    kind=kind,
-                    seq=p.port_seq,
-                    window_ms=ms,
-                    points=result.points,
-                    mae=result.mae_packets,
-                )
-            )
-        if set(errors[50]) != set(kinds):
-            raise ValueError(f"{folder}: missing traffic pattern in crossing events")
+        errors = score_windows(points, kinds, cfg["queue"], folder, WINDOWS, events, meta)
+        if specialists is not None:
+            for ms in (50, 10):
+                setting = specialists[family, ms]
+                policy = online_policy(setting)
+                if policy.name != family:
+                    raise ValueError(f"unexpected {ms} ms specialist for {family}")
+                ref = replay(trace, policy, setting)
+                ref_errors = score_windows(ref.points, kinds, setting["queue"], folder, (ms,))
+                meta[f"specialist{ms}"] = event_means(ref_errors[ms])
+                meta[f"specialist_cost{ms}"] = 100 * sum(ref.extra_bytes) / trace.original_bytes
         results.append(
             dict(
                 **meta,
@@ -87,7 +97,7 @@ def score_trace(folder, configs, deployed, **keys):
     return results, events
 
 
-def collect(root):
+def collect(root, *, families=FAMILIES, specialists=None):
     with (root / "schedule.csv").open(newline="") as stream:
         for row in csv.DictReader(stream):
             workload, rate, seed = (
@@ -97,14 +107,14 @@ def collect(root):
             )
             cell = root / workload / str(rate)
             configs = {
-                f: yaml.safe_load((cell / f / "config.yaml").read_text())
-                for f in FAMILIES
+                f: yaml.safe_load((cell / f / "config.yaml").read_text()) for f in families
             }
             deployed = row["family"]
             yield score_trace(
                 cell / deployed / f"test-{seed}",
                 configs,
                 deployed,
+                specialists=specialists[workload, rate] if specialists else None,
                 workload=workload,
                 service_pps=rate,
                 seed=seed,
@@ -112,13 +122,13 @@ def collect(root):
             )
 
 
-def contrasts(rows, metrics=MEASURES):
+def contrasts(rows, metrics=MEASURES, *, families=FAMILIES):
     """Subtract predictive from depth and average fixed-trace gaps symmetrically."""
     for key, data in group(rows, *PAIR).items():
         scores = {(r["deployed"], r["sampler"]): r for r in data}
-        if len(data) != 4 or set(scores) != {(a, b) for a in FAMILIES for b in FAMILIES}:
+        if len(data) != 4 or set(scores) != {(a, b) for a in families for b in families}:
             raise ValueError(f"incomplete deployment pair {key}")
-        pred, depth = FAMILIES
+        pred, depth = families
         pp, pd = scores[pred, pred], scores[pred, depth]
         dp, dd = scores[depth, pred], scores[depth, depth]
         if pp["packets"] != dd["packets"] or pp["position"] == dd["position"]:
@@ -126,14 +136,14 @@ def contrasts(rows, metrics=MEASURES):
         item = dict(
             zip(PAIR, key),
             first=pred if pp["position"] == 1 else depth,
-            gated_events=pp["events"],
-            ratelevel_events=dd["events"],
         )
+        item[f"{pred}_events"] = pp["events"]
+        item[f"{depth}_events"] = dd["events"]
         for metric in metrics:
             deployed = dd[metric] - pp[metric]
             fixed = ((pd[metric] - pp[metric]) + (dd[metric] - dp[metric])) / 2
-            item[f"gated_{metric}"] = pp[metric]
-            item[f"ratelevel_{metric}"] = dd[metric]
+            item[f"{pred}_{metric}"] = pp[metric]
+            item[f"{depth}_{metric}"] = dd[metric]
             item[f"deployed_{metric}"] = deployed
             item[f"fixed_{metric}"] = fixed
             item[f"residual_{metric}"] = deployed - fixed
@@ -173,78 +183,83 @@ def workload_gaps(pairs, seeds_by_workload):
         )
 
 
-def first_pass(pair):
-    return all(pair[f"{family}_retries"] == 0 for family in FAMILIES)
+def first_pass(pair, families=FAMILIES):
+    return all(pair[f"{family}_retries"] == 0 for family in families)
 
 
-def high_rate_check(pairs):
+def high_rate_check(pairs, *, families=FAMILIES):
     """Retain both deployments only when both succeeded on their first attempt."""
     rate = max(REFINED_RATES)
     for (name, speed), rows in group(pairs, "workload", "service_pps").items():
         if speed != rate:
             continue
-        selected = [row for row in rows if first_pass(row)]
+        selected = [row for row in rows if first_pass(row, families)]
         for field in ("deployed", "fixed"):
             for metric in ("joint", "cost"):
                 deltas = [r[f"{field}_{metric}"] for r in selected]
                 n, gap, lo, hi = bootstrap_interval(deltas) if deltas else (0, None, None, None)
-                yield dict(
-                    workload=name,
-                    service_pps=rate,
-                    pairs=n,
-                    metric=metric,
-                    contrast=field,
-                    difference=gap,
-                    lo95=lo,
-                    hi95=hi,
-                )
+                yield {
+                    "workload": name,
+                    "service_pps": rate,
+                    "pairs": n,
+                    "metric": metric,
+                    "contrast": field,
+                    "difference": gap,
+                    "lo95": lo,
+                    "hi95": hi,
+                }
 
 
-def summarize(pairs, seeds_by_workload=SEEDS, metrics=MEASURES):
-    """Resample complete seed pairs, keeping all rates together within workload."""
-    draws = seed_draws(seeds_by_workload)
+def summary_cells(pairs):
     grouped = group(pairs, "workload", "service_pps")
     for p in pairs:
         grouped[p["workload"], "all"].append(p)
     grouped["all", "all"] = pairs
     for (workload, rate), data in grouped.items():
+        yield workload, rate, data
+
+
+def seed_interval(data, groups, workload, column, draws):
+    """Stratify by workload and resample each seed with its full vector of rates."""
+    by_seed = {key: fmean(r[column] for r in rows) for key, rows in groups.items()}
+    strata = [
+        [fmean(by_seed[w, s] for s in sample) for sample in draws[w]]
+        for w in draws
+        if workload in (w, "all")
+    ]
+    values = [fmean(r[column] for r in data)] + [fmean(t) for t in zip(*strata, strict=True)]
+    return paired_interval(values)
+
+
+def summarize(pairs, seeds_by_workload=SEEDS, metrics=MEASURES, *, families=FAMILIES):
+    """Resample complete seed pairs, keeping all rates together within workload."""
+    draws = seed_draws(seeds_by_workload)
+    for workload, rate, data in summary_cells(pairs):
         groups = group(data, "workload", "seed")
         meta = {
             "workload": workload,
             "service_pps": rate,
             "pairs": len(data),
-            "gated_events": sum(r["gated_events"] for r in data),
-            "ratelevel_events": sum(r["ratelevel_events"] for r in data),
+            **{f"{f}_events": sum(r[f"{f}_events"] for r in data) for f in families},
         }
-        if "gated_retries" in data[0]:
-            for family in FAMILIES:
+        if f"{families[0]}_retries" in data[0]:
+            for family in families:
                 key = f"{family}_retries"
                 meta[key] = sum(r[key] for r in data)
-            meta["first_pass_pairs"] = sum(map(first_pass, data))
+            meta["first_pass_pairs"] = sum(first_pass(r, families) for r in data)
         for metric in metrics:
             means = {
                 f"{family}_deployed": fmean(r[f"{family}_{metric}"] for r in data)
-                for family in FAMILIES
+                for family in families
             }
             for field in FIELDS:
                 column = f"{field}_{metric}"
-                by_seed = {
-                    key: fmean(r[column] for r in rows) for key, rows in groups.items()
-                }
-                strata = [
-                    [fmean(by_seed[w, s] for s in sample) for sample in draws[w]]
-                    for w in seeds_by_workload
-                    if workload in (w, "all")
-                ]
-                values = [fmean(r[column] for r in data)] + [
-                    fmean(t) for t in zip(*strata, strict=True)
-                ]
                 yield dict(
                     **meta,
                     metric=metric,
                     contrast=field,
                     **means,
-                    **paired_interval(values),
+                    **seed_interval(data, groups, workload, column, draws),
                 )
 
 
@@ -272,19 +287,32 @@ def rate_shifts(pairs):
                 }
 
 
-def analyze(root, output, *, refined=False):
-    seeds_by_workload = REFINED_SEEDS if refined else SEEDS
+def analyze(
+    root,
+    output,
+    *,
+    refined=False,
+    families=FAMILIES,
+    seeds_by_workload=None,
+    specialists=None,
+    first_pass_check=high_rate_check,
+):
+    if seeds_by_workload is None:
+        seeds_by_workload = REFINED_SEEDS if refined else SEEDS
     rates = REFINED_RATES if refined else RATES
     metrics = ("joint", *MEASURES) if refined else MEASURES
     scores, events = [], []
-    for results, crossings in collect(root):
+    for results, crossings in collect(root, families=families, specialists=specialists):
         scores.extend(results)
         events.extend(crossings)
     if refined:
         # Score each history once for each query before taking paired differences.
         for row in scores:
             row["joint"] = (row["mae50"] + row["mae10"]) / 2
-    pairs = list(contrasts(scores, metrics))
+            if specialists is not None:
+                row["separate"] = (row["specialist50"] + row["specialist10"]) / 2
+                row["extra"] = row["joint"] - row["separate"]
+    pairs = list(contrasts(scores, metrics, families=families))
     expected = {
         (w, r, s) for w, seeds in seeds_by_workload.items() for r in rates for s in seeds
     }
@@ -293,18 +321,21 @@ def analyze(root, output, *, refined=False):
     if refined:
         for pair in pairs:
             folder = root / pair["workload"] / str(pair["service_pps"])
-            for family in FAMILIES:
+            for family in families:
                 retries = (folder / family).glob(f"failed-*-test-{pair['seed']}")
                 pair[f"{family}_retries"] = sum(1 for _ in retries)
     write_csv(output / "scores.csv", scores)
     write_csv(output / "events.csv", events)
     write_csv(output / "pairs.csv", pairs)
-    write_csv(output / "summary.csv", summarize(pairs, seeds_by_workload, metrics))
+    write_csv(
+        output / "summary.csv", summarize(pairs, seeds_by_workload, metrics, families=families)
+    )
     if refined:
         write_csv(output / "workloads.csv", workload_gaps(pairs, seeds_by_workload))
-        write_csv(output / "first-pass.csv", high_rate_check(pairs))
+        write_csv(output / "first-pass.csv", first_pass_check(pairs, families=families))
     else:
         write_csv(output / "shifts.csv", rate_shifts(pairs))
+    return scores
 
 
 def main():

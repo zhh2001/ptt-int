@@ -31,9 +31,12 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
             bit<32> sample_count;
             bit<48> last_report;
             bit<1> initialized;
+#ifndef PER_DEPARTURE_DEPTH
             bit<32> near_q;
-            bit<32> far_q;
             bit<2> target;
+            bit<4> near_shift = NEAR_SHIFT;
+#endif
+            bit<32> far_q;
             bit<48> elapsed;
             bool emit;
             bit<3> reason;
@@ -50,7 +53,6 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
 #endif
             bit<48> epoch_us = EPOCH_US;
             bit<48> gap_reset_us = GAP_RESET_US;
-            bit<4> near_shift = NEAR_SHIFT;
             bit<4> far_shift = FAR_SHIFT;
 #ifdef WATCH_DEPTH
             bit<32> watch_depth = WATCH_DEPTH;
@@ -70,7 +72,9 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                 burst_depth = PORT_BURST_DEPTH;
 #endif
 #ifdef PORT_NEAR_SHIFT
+#ifndef PER_DEPARTURE_DEPTH
                 near_shift = PORT_NEAR_SHIFT;
+#endif
                 far_shift = PORT_FAR_SHIFT;
 #endif
             }
@@ -116,6 +120,7 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                         if (q32 > prev_q) { delta = q32 - prev_q; }
                         trend = trend - (trend >> EWMA_ALPHA_SHIFT)
                                       + (delta << EWMA_DELTA_SHIFT);
+#ifndef PER_DEPARTURE_DEPTH
                         near_q = q32 + (trend >> near_shift);
                         far_q = q32 + (trend >> far_shift);
 #ifdef BURST_DEPTH
@@ -137,6 +142,10 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                         } else {
                             target = STATE_QUIET;
                         }
+#ifdef IMMEDIATE_RECOVERY
+                        state = target;
+                        recovery = 0;
+#else
                         if (target > state) {
                             state = target;
                             recovery = 0;
@@ -149,12 +158,23 @@ control PttTelemetry(inout headers_t hdr, in bit<9> eport,
                         } else {
                             recovery = 0;
                         }
+#endif
+#endif
                         prev_q = q32;
                     }
                     last_epoch = now;
                 }
+#ifdef PER_DEPARTURE_DEPTH
+                // Apply the current depth on the first packet and between updates too.
+                if (q32 >= burst_depth) {
+                    state = STATE_BURST;
+                } else if (q32 >= watch_depth) {
+                    state = STATE_WATCH;
+                } else {
+                    state = STATE_QUIET;
+                }
+#endif
                 // Current projection even between epochs or on reset.
-                // Only normal epochs above change the committed FSM state.
                 far_q = q32 + (trend >> far_shift);
 #ifdef CHANGE_QUIET
                 report_code_reg.read(report_code, port);
