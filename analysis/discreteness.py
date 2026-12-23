@@ -145,7 +145,8 @@ def trace_scores(directory, cfg, rate, plans, costs, patterns, effects=contrasts
             tune_cost=costs[policy.label],
         )
     estimates = {key: expectation(metrics, pair) for key, pair in plans.items()}
-    estimates.update(effects(estimates))
+    if effects is not None:
+        estimates.update(effects(estimates))
     return sum(map(len, windows.values())), estimates
 
 

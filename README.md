@@ -1072,6 +1072,21 @@ The alternative pools are seeds 291–298 for controlled queues, 301–308 for f
 - `traces.csv` scores each distinct selection on both traces of every test pair in its condition. `subsets.csv` gives each subset's results by rate and across rates. Errors are in packets and overhead is in percent. The `over` counts sum individual joint-setting traces above 1%. Gaps subtract immediate recovery from per-departure depth. The extra error from sharing equals joint MAE minus the mean of the two specialist errors.
 - `summary.csv` reports ranges, medians and signs. It combines one triple per family in all 175,616 ways after averaging rates. `rankings.csv` counts joint winners across the three selection rules for the same combinations. The [plot](analysis/plot_immediate_sensitivity.py) shows sensitivity to overlapping tuning samples. Its ranges are distinct from confidence intervals over test seeds.
 
+### Compare state updates on both traces of each deployment pair
+
+The [timing analysis](analysis/update_timing.py) reads the original frozen plans from the state update comparison and replays the 144 traces of the paired deployment experiment. Use a fresh output directory.
+
+```sh
+.venv/bin/python -m analysis.update_timing build/immediate-RUN_ID \
+    build/immediate-online-RUN_ID build/update-timing
+```
+
+All three policies use one setting per workload and service rate under the 1% tuning cap. The two periodic policies use growth (`prompt`) or depth (`epoch`) and adopt each new target immediately. The third policy (`instant`) selects a state from depth at every departure. Only `prompt` and `instant` ran on the switches. The replay uses each policy's own tuned thresholds.
+
+- `traces.csv` reports both window errors, joint MAE, full-run link overhead in percent, and errors and report counts by segment and state. `pairs.csv` averages the two observed traces of each arrival plan. In `summary.csv`, left minus right gaps for `epoch` minus `prompt` and `instant` minus `epoch` sum to the `instant` minus `prompt` gap.
+- `first25`, `next15`, and `last10` partition the 50 ms history at 25 and 10 ms before the crossing. Each departure contributes half its error divided by the 50 ms count. The final segment adds half its error divided by the 10 ms count. Underestimation and overestimation are positive contributions in packets. Each physical report counts once per event.
+- `sharing-traces.csv` and `sharing.csv` compare the two deployed policies with their own separately tuned window settings. Each segment uses the 50 ms specialist for its long-window contribution. The final segment also uses the 10 ms specialist for its short-window contribution. Subtracting this reference from each joint contribution gives the extra error of sharing. Both summaries report pointwise 95% intervals from 5,000 paired seed resamples within each workload, keeping all rates together.
+
 ## Configure a switch
 
 For existing interfaces `sw-in` and `sw-out`, for example:
