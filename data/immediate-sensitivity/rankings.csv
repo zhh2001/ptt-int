@@ -1,0 +1,5 @@
+both,cost_only,error_only,combinations
+instant,instant,prompt,42226
+instant,prompt,prompt,19336
+prompt,instant,prompt,2260
+prompt,prompt,prompt,111794

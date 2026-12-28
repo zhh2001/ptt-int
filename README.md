@@ -1,6 +1,48 @@
-# PTT-INT reference implementation
+# PTT-INT
 
-This repository implements PTT-INT, described in *Ahead of Congestion: Predictive Time-to-Threshold Triggering for In-Band Network Telemetry*. It contains the P4 data plane, switch configuration, a telemetry collector, and functional verification.
+This repository contains the implementation and experiments for *When Does Queue Growth Help Reconstruct the Run-Up to Congestion?* The study compares two ways to select queue reports when the same records must answer queries about the 50 ms and 10 ms before congestion.
+
+## Reproduce the paper
+
+Run the commands below from the repository root with Python 3.10 or later. The first command uses only the standard library and two tables of 72 pairs each.
+
+```sh
+python3 -m analysis.reproduce
+```
+
+The [144 deployments](data/deployment/pairs.csv) used the same arrival schedule within each pair. The joint score gives equal weight to the two windows. Lower mean absolute error (MAE) is better.
+
+| Policy | 50 ms MAE (packets) | 10 ms MAE (packets) | Joint MAE (packets) | Link overhead |
+|---|---:|---:|---:|---:|
+| PTT-INT with immediate recovery (`prompt`) | 0.4953 | 0.0793 | 0.2873 | 0.9714% |
+| Per-departure depth (`instant`) | 0.4768 | 0.1134 | 0.2951 | 0.9849% |
+
+The relative reduction in joint MAE is 2.6% for these settings. PTT-INT has lower average error on UDP fan-in and random batches. Per-departure depth has lower error on controlled queues. The second output block uses [both policies on each recorded history](data/deployment/sharing-pairs.csv) to separate the error of window-specific settings from the extra error of sharing a setting.
+
+### Replay packet records and render figures
+
+The commands below work offline after installing the dependencies. They require no root privileges, P4 compiler, controller, or running switches. Each writes to a fresh directory under `build/` and prints the path.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install 'PyYAML>=6.0'
+.venv/bin/python -m analysis.reproduce --replay
+```
+
+Replay joins received reports to individual departures, checks that replay of the deployed policy reproduces its reports and byte counts, and recomputes the estimates and paired intervals. Compare the resulting `summary.csv` and `sharing.csv` with [the archived results](data/deployment/). See the [data guide](data/README.md) for the other four studies, frozen settings, figure inputs, and MAWI data sources.
+
+To regenerate the 20 experimental figures from the supplied CSVs, install Times New Roman locally and run the following commands. Figure 2 is the architecture diagram.
+
+```sh
+.venv/bin/python -m pip install 'matplotlib>=3.6'
+.venv/bin/python -m analysis.plot_paper
+```
+
+### Run new experiments
+
+Start with the [two-switch smoke test](#run-the-t1-two-switch-smoke-test). The [paired deployment procedure](#deploy-immediate-recovery-and-per-departure-depth-in-pairs) can use the supplied [frozen plans](data/immediate/) directly. New runs measure new departure times. Use replay to score the exact histories reported in the paper.
+
+## Data plane
 
 The reference is a P4_16/v1model program for BMv2 `simple_switch`. Each egress port maintains a Q8 one-sided EWMA of positive dequeue-queue increments. Near/far projections drive QUIET, WATCH, and BURST sampling. The predictor runs at packet-driven epochs; the committed state controls every eligible packet between epochs.
 
@@ -985,11 +1027,11 @@ The primary comparison scores each deployment's received records against its own
 
 ### Deploy immediate recovery and per-departure depth in pairs
 
-The [runner](experiments/immediate.py) reads the state update comparison above. It freezes the three single-setting objectives for each policy and condition before sending traffic. The 18 joint settings use equal weights for 50 and 10 ms under a 1% tuning cap. The 36 window-specific selections serve as replay references.
+The [runner](experiments/immediate.py) reads the frozen plans in `data/immediate`. To evaluate a new tuning run, substitute its `build/immediate-RUN_ID` directory. The 18 joint settings use equal weights for 50 and 10 ms under a 1% tuning cap. The 36 window-specific selections serve as replay references.
 
 ```sh
 make build/bin/p4ctl
-.venv/bin/python -m experiments.immediate build/immediate-RUN_ID
+.venv/bin/python -m experiments.immediate data/immediate
 .venv/bin/python -m analysis.immediate_online build/immediate-online-RUN_ID
 python3 -m analysis.plot_immediate_online build/immediate-analysis-RUN_ID
 ```
